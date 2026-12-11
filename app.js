@@ -116,6 +116,7 @@ document.getElementById('btn-unlock').addEventListener('click', async () => {
     const hasData = loadLocal();
     if (hasData) {
       autoBackup();
+      settleCardsNow();
       renderAll();
       showScreen('screen-main');
     } else {
@@ -239,6 +240,7 @@ function writeData() {
 // touch=false → conserve l'horodatage existant (ex: après téléchargement depuis Drive)
 function saveLocal(touch = true) {
   if (touch) {
+    reconcileCards();                       // le règlement automatique de la carte suit les achats
     const now = new Date();
     let before = null;
     try { before = JSON.parse(localStorage.getItem('finances_data')); } catch { /* illisible : rien à comparer */ }
@@ -580,6 +582,7 @@ window.addEventListener('load', () => {
     if (hasData) {
       unlocked = true;
       autoBackup();
+      settleCardsNow();
       renderAll();
       showScreen('screen-main');
     }
@@ -725,11 +728,12 @@ async function driveExchange() {
       const remote = await downloadFromDrive();
       if (remote) {
         const gained = receiveFromDrive(remote);
+        const settled = settleCardsNow();
         if (rev && !storageFull) setPref('finances_driverev', rev);
         if (gained) {
           driveNews = '🔀 Données mises à jour avec celles de Drive';
           if (appOpen()) { renderAll(); toast(driveNews, 3500); }
-        }
+        } else if (settled && appOpen()) renderAll();
       } else {
         remoteEmpty = true;
         if (!nothingHere) setPref('finances_pending', '1');
@@ -1325,12 +1329,158 @@ function cardDetailsHtml(name) {
       </table></div>
     </details>`
     : '<div class="kv-detail">Aucune opération sur cette période.</div>';
-  return `<div class="acc-extra">${pendingDebitHtml(name)}
+  return `<div class="acc-extra">${pendingDebitHtml(name)}${autoSettleHtml(name)}
     <div class="kv"><span>Prélèvement (${billingInfo.period})${infoBtn('carte-prelevement', name)}</span><b class="neg">${fmt(billing)}</b></div>
     ${table}
     ${movedOpsHtml(name)}
   </div>`;
 }
+// ── RÈGLEMENT AUTOMATIQUE DE LA CARTE ────────────────────────────────────────
+// Réglage d'une carte à débit différé : acc.autoSettle = { account, key, from }. Au jour d'arrêté de chaque période (à partir de
+// « from »), le total de la période (achats moins remboursements) passe du compte choisi vers la carte : un virement que
+// l'application tient à jour tant que la banque n'a pas prélevé. Modifié ou supprimé à la main, il n'est plus touché.
+function nextResetDate(day, reset) {
+  return localDateStr(new Date(+reset.slice(0, 4), +reset.slice(5, 7), day));
+}
+// Premier jour d'arrêté réglé automatiquement quand on active l'option : celui de la période en cours (ou celui du jour même)
+function firstSettlementReset(card, todayStr = today()) {
+  const start = localDateStr(getBillingCycleStart(card.billingCycleDay, new Date(todayStr + 'T00:00:00')));
+  return start === todayStr ? start : nextResetDate(card.billingCycleDay, start);
+}
+// Jours d'arrêté concernés : depuis le premier réglé jusqu'à deux mois devant nous
+function settlementResets(card, todayStr = today()) {
+  const out = [], limit = addDays(todayStr, 62);
+  let reset = card.autoSettle.from;
+  for (let i = 0; i < 48 && reset <= limit; i++) { out.push(reset); reset = nextResetDate(card.billingCycleDay, reset); }
+  return out;
+}
+function settleLegId(key, reset, side) {
+  return 'rc-' + key + '-' + reset.split('-').join('') + '-' + side;
+}
+// Crée ou met à jour les virements de règlement ; renvoie true si les données ont changé (à enregistrer)
+function reconcileCards(todayStr = today()) {
+  let changed = false;
+  for (const card of appData.accounts || []) {
+    const auto = card.cardType === 'deferred' && card.billingCycleDay && card.autoSettle;
+    if (!auto || !auto.key || !auto.account || !/^\d{4}-\d{2}-\d{2}$/.test(auto.from || '')) continue;
+    if (!appData.accounts.some(a => a.name === auto.account)) continue;
+    const placeholders = settlementPlaceholders(card);
+    // l'estimation programmée du mois est remplacée par le règlement automatique qui existe
+    const replaceEstimates = reset => {
+      for (const p of placeholders) {
+        if (!(p.exceptions || []).includes(reset.slice(0, 7))) { p.exceptions = [...(p.exceptions || []), reset.slice(0, 7)]; changed = true; }
+      }
+    };
+    for (const reset of settlementResets(card, todayStr)) {
+      const end = addDays(reset, -1);
+      const ids = { d: settleLegId(auto.key, reset, 'd'), c: settleLegId(auto.key, reset, 'c') };
+      const legs = { d: appData.operations.find(o => o.id === ids.d), c: appData.operations.find(o => o.id === ids.c) };
+      if (legs.d || legs.c) replaceEstimates(reset);
+      if (todayStr > cardDebitDate(card, end)) continue;                                   // la banque a prélevé : le montant est figé
+      if (appData.deletedIds && (appData.deletedIds[ids.d] || appData.deletedIds[ids.c])) continue;   // supprimé à la main
+      const touched = leg => !!leg && !(leg.auto && leg.auto.amount === leg.amount && leg.auto.date === leg.date && leg.date === reset
+        && leg.account === (leg === legs.d ? auto.account : card.name));
+      if (touched(legs.d) || touched(legs.c)) continue;                                    // modifié à la main
+      const total = Math.max(0, calcBillingBalance(card.name, new Date(end + 'T00:00:00')) || 0);
+      if (!total && !legs.d && !legs.c) continue;
+      for (const side of ['d', 'c']) {
+        if (!legs[side]) {
+          const debit = side === 'd';
+          appData.operations.push({ id: ids[side], date: reset, amount: total, type: debit ? 'debit' : 'credit', account: debit ? auto.account : card.name,
+            label: `[${debit ? card.name : auto.account}]`, category: 'Virement', opType: 'Virement', comment: 'Règlement automatique de la carte',
+            auto: { key: auto.key, reset, amount: total, date: reset } });
+          changed = true;
+        } else if (legs[side].amount !== total) {
+          legs[side].amount = total;
+          legs[side].auto.amount = total;
+          changed = true;
+        }
+      }
+      replaceEstimates(reset);
+    }
+  }
+  return changed;
+}
+// Après un chargement ou une réunion de données : met les règlements à jour et enregistre s'il le faut
+function settleCardsNow() {
+  if (!reconcileCards()) return false;
+  saveLocal();
+  return true;
+}
+// Prochain règlement automatique d'une carte, pour l'affichage
+function nextSettlement(card, todayStr = today()) {
+  const auto = card.autoSettle;
+  if (!auto) return null;
+  return appData.operations.filter(o => o.auto && o.auto.key === auto.key && o.type === 'debit' && o.date >= todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+}
+function autoSettleHtml(name) {
+  const card = appData.accounts.find(a => a.name === name), next = card && nextSettlement(card);
+  return next ? `<div class="kv"><span>Règlement automatique le ${formatDate(next.date)} depuis « ${esc(card.autoSettle.account)} »</span><b class="neg">${fmt(next.amount)}</b></div>` : '';
+}
+// Ce qu'il faut remplacer en activant l'option : virements saisis à la main et échéance programmée vers la carte, à partir du premier arrêté
+// Échéances programmées vers la carte (estimations saisies à la main), depuis le compte qui règle
+function settlementPlaceholders(card, accountName = card.autoSettle && card.autoSettle.account) {
+  return appData.operations.filter(o => o.opType === 'Programmee' && o.account === accountName && (transferTarget(o) === card.name || o.virementDest === card.name));
+}
+// Ce qu'il faut remplacer en activant l'option : virements saisis à la main à partir du premier arrêté ; les échéances
+// programmées vers la carte restent comme estimations, sauf les mois où un règlement automatique existe
+function settlementActivationPlan(card, accountName, todayStr = today()) {
+  const firstReset = firstSettlementReset(card, todayStr);
+  const legs = appData.operations.filter(o => o.opType !== 'Programmee' && !o.auto && o.date >= firstReset
+    && ((o.account === accountName && o.type === 'debit' && transferTarget(o) === card.name)
+      || (o.account === card.name && o.type === 'credit' && transferTarget(o) === accountName)));
+  const placeholders = settlementPlaceholders(card, accountName).filter(o => nextScheduledDate(o, firstReset));
+  return { firstReset, legs, placeholders };
+}
+async function activateCardSettlement(card, accountName) {
+  const plan = settlementActivationPlan(card, accountName);
+  const lines = [`À partir du ${formatDate(plan.firstReset)}, au jour d’arrêté de « ${esc(card.name)} », le total de la période (achats moins remboursements) passera automatiquement de « ${esc(accountName)} » vers la carte. Il se met à jour à chaque achat saisi, jusqu’au prélèvement de la banque.`];
+  const manual = plan.legs.filter(o => o.type === 'debit');
+  if (manual.length) lines.push(`Ces virements saisis à la main sont remplacés (ils seraient comptés deux fois) : ${manual.map(o => formatDate(o.date) + ' ' + fmt(o.amount)).join(', ')}.`);
+  if (plan.placeholders.length) lines.push(`L’échéance programmée « ${esc(plan.placeholders[0].label)} » (${fmt(plan.placeholders[0].amount)}) reste comme estimation des mois lointains ; elle ne compte plus les mois où un règlement automatique existe.`);
+  lines.push('Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois.');
+  if (!(await askConfirm({ title: 'Régler la carte automatiquement ?', lines, okLabel: 'Activer', cancelLabel: 'Annuler' }))) return false;
+  const removed = plan.legs.map(o => ({ ...o }));
+  const estimates = settlementPlaceholders(card, accountName).map(o => ({ id: o.id, exceptions: o.exceptions ? [...o.exceptions] : undefined }));
+  dropOps(o => !plan.legs.includes(o));
+  const key = uid();
+  card.autoSettle = { account: accountName, key, from: plan.firstReset };
+  reconcileCards();
+  saveLocal();
+  renderAll();
+  toastAction('✅ Règlement automatique activé', 'Annuler', () => undoCardSettlement(card.name, key, removed, estimates), 9000);
+  return true;
+}
+function undoCardSettlement(cardName, key, removed, estimates) {
+  dropOps(o => !(o.auto && o.auto.key === key));
+  const card = appData.accounts.find(a => a.name === cardName);
+  if (card) delete card.autoSettle;
+  for (const leg of removed) appData.operations.push({ ...leg, id: uid() });          // nouveaux identifiants : la trace de suppression ne les efface pas
+  for (const estimate of estimates) {
+    const op = appData.operations.find(o => o.id === estimate.id);
+    if (op) { if (estimate.exceptions === undefined) delete op.exceptions; else op.exceptions = estimate.exceptions; }
+  }
+  saveLocal();
+  renderAll();
+  toast('↩️ Annulé');
+}
+// Arrête le règlement automatique : les règlements à venir sont retirés, les passés restent des virements ordinaires
+async function deactivateCardSettlement(card, ask = true) {
+  const key = card.autoSettle.key, todayStr = today();
+  const upcoming = appData.operations.filter(o => o.auto && o.auto.key === key && o.date > todayStr);
+  if (ask && !(await askConfirm({ title: 'Arrêter le règlement automatique ?', okLabel: 'Arrêter', cancelLabel: 'Garder',
+    lines: [upcoming.length ? `Les règlements à venir sont retirés (${upcoming.filter(o => o.type === 'debit').map(o => formatDate(o.date) + ' ' + fmt(o.amount)).join(', ')}). Pensez à saisir vous-même le virement vers la carte.` : 'Les règlements déjà passés restent comme des virements ordinaires.'] }))) return false;
+  const months = upcoming.filter(o => o.type === 'debit').map(o => o.date.slice(0, 7));
+  for (const p of settlementPlaceholders(card)) if (p.exceptions) p.exceptions = p.exceptions.filter(m => !months.includes(m));   // l'estimation compte de nouveau
+  dropOps(o => !upcoming.includes(o));
+  for (const o of appData.operations) if (o.auto && o.auto.key === key) delete o.auto;
+  delete card.autoSettle;
+  saveLocal();
+  renderAll();
+  return true;
+}
+
 // Période déjà arrêtée dont le prélèvement n'est pas encore passé (banque qui prélève après l'arrêté)
 function pendingDebit(name, now = today()) {
   const acc = appData.accounts.find(a => a.name === name);
@@ -2539,6 +2689,7 @@ window.renameAccount = function(oldName) {
   if (existing) { toast('⚠️ Ce nom de compte existe déjà'); return; }
   const acc = appData.accounts.find(a => a.name === oldName);
   if (acc) acc.name = newName;
+  for (const other of appData.accounts) if (other.autoSettle && other.autoSettle.account === oldName) other.autoSettle.account = newName;
   forgetAccount(oldName);
   appData.operations.forEach(op => {
     if (op.account === oldName) op.account = newName;
@@ -2974,6 +3125,22 @@ document.getElementById('btn-save-budgets').addEventListener('click', () => {
 });
 
 // ── CONFIG CARTE DÉBIT DIFFÉRÉ ───────────────────────────────────────────────
+// Règlement automatique : case, compte débité et prochain règlement, pour la carte affichée
+function showCardSettlement(acc) {
+  const g = id => document.getElementById(id);
+  const others = getAccountNames().filter(n => n !== (acc && acc.name));
+  g('cfg-card-auto-account').innerHTML = others.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  const usual = acc && appData.operations.filter(o => o.opType === 'Virement' && o.type === 'credit' && o.account === acc.name)
+    .reduce((count, o) => { const from = transferTarget(o); count[from] = (count[from] || 0) + 1; return count; }, {});
+  const best = usual && Object.keys(usual).filter(n => others.includes(n)).sort((a, b) => usual[b] - usual[a])[0];
+  const auto = acc && acc.autoSettle;
+  g('cfg-card-auto').checked = !!auto;
+  g('cfg-card-auto-account').value = auto ? auto.account : (best || others[0] || '');
+  g('cfg-card-auto-wrap').classList.toggle('hidden', !g('cfg-card-auto').checked);
+  const next = acc && nextSettlement(acc);
+  g('cfg-card-auto-hint').textContent = next ? `Prochain règlement : le ${formatDate(next.date)}, ${fmt(next.amount)} à ce jour.`
+    : auto ? 'Aucun achat à régler pour le moment.' : '';
+}
 function populateCardConfig() {
   const sel = document.getElementById('cfg-card-account');
   const names = getAccountNames();
@@ -2985,7 +3152,11 @@ function populateCardConfig() {
     document.getElementById('cfg-card-debit').value = deferred.billingDebitDay || '';
     document.getElementById('cfg-card-limit').value = deferred.cardLimit || '';
   }
+  showCardSettlement(deferred);
 }
+document.getElementById('cfg-card-auto').addEventListener('change', (e) => {
+  document.getElementById('cfg-card-auto-wrap').classList.toggle('hidden', !e.target.checked);
+});
 
 document.getElementById('cfg-card-account').addEventListener('change', () => {
   const name = document.getElementById('cfg-card-account').value;
@@ -2995,15 +3166,17 @@ document.getElementById('cfg-card-account').addEventListener('change', () => {
     document.getElementById('cfg-card-debit').value = acc.billingDebitDay || '';
     document.getElementById('cfg-card-limit').value = acc.cardLimit || '';
   }
+  showCardSettlement(acc);
 });
 
-document.getElementById('btn-save-card-cfg').addEventListener('click', () => {
+document.getElementById('btn-save-card-cfg').addEventListener('click', async () => {
   const name = document.getElementById('cfg-card-account').value;
   const cycle = parseInt(document.getElementById('cfg-card-cycle').value, 10);
   const limit = parseInt(document.getElementById('cfg-card-limit').value, 10);
   if (!name || !cycle) { toast('⚠️ Compte et jour requis'); return; }
   const acc = appData.accounts.find(a => a.name === name);
   if (!acc) return;
+  const wantAuto = document.getElementById('cfg-card-auto').checked, target = document.getElementById('cfg-card-auto-account').value;
   const debitDay = parseInt(document.getElementById('cfg-card-debit').value, 10) || 0;
   if (debitDay && debitDay !== cycle) {
     if (cycle !== acc.billingCycleDay || debitDay !== acc.billingDebitDay) applyCardRule(acc, { cut: cycle, debitDay }, today());
@@ -3016,6 +3189,10 @@ document.getElementById('btn-save-card-cfg').addEventListener('click', () => {
   saveLocal();
   renderAll();
   toast('✅ Configuration carte enregistrée');
+  // règlement automatique : activé, arrêté ou changé de compte
+  if (acc.autoSettle && (!wantAuto || acc.autoSettle.account !== target)) await deactivateCardSettlement(acc, !wantAuto);
+  if (wantAuto && target && !acc.autoSettle) await activateCardSettlement(acc, target);
+  showCardSettlement(acc);
   if (accessToken) uploadToDrive().catch(() => {});
 });
 
@@ -3166,6 +3343,8 @@ function checkTransferRisks(from, to, amount, date, todayStr) {
     const due = findDueDuplicate({ account: from, type: 'debit', amount, date, label: `[${to}]` }, to);
     if (due) warnings.push({ code: 'scheduled', text: dueText(due) });
   }
+  const settlement = appData.operations.find(o => o.auto && o.type === 'debit' && o.account === from && transferTarget(o) === to && Math.abs(daysBetween(o.date, date)) <= 10);
+  if (settlement) warnings.push({ code: 'auto', text: `Le règlement automatique de « ${esc(to)} » (${fmt(settlement.amount)} le ${formatDate(settlement.date)}) existe déjà : ce virement serait compté en double.` });
   const days = daysBetween(todayStr, date);
   if (days > 60 || days < -366) {
     warnings.push({ code: 'date', text: `La date saisie (${formatDate(date)}) est ${days > 60 ? describeDays(days) : "à plus d'un an dans le passé"} : vérifiez le jour et l'année.` });
@@ -3553,12 +3732,29 @@ const HELP_TOPICS = {
     title: '💳 Carte à débit différé',
     lead: 'À régler pour la carte dont les achats sont prélevés en une seule fois.',
     how: [
-      "Jour de remise à zéro : le jour du mois où la banque prélève la carte (ex. 26). La période affichée va de ce jour à aujourd'hui.",
+      "Jour d'arrêté (remise à zéro) : le jour où la période se termine et où l'encours repart à zéro (ex. 24). La période affichée va de ce jour à aujourd'hui.",
+      "Jour de prélèvement : si la banque prélève un autre jour que l'arrêté (ex. le 1er).",
       'Plafond : le montant maximum de paiements par carte sur 30 jours glissants. Il sert à calculer le « plafond restant ».',
+      'Règlement automatique : au jour d’arrêté, le total de la période passe tout seul du compte choisi vers la carte.',
     ],
     example: '',
     tips: ["Après l'enregistrement, la carte apparaît avec son prélèvement et son encours dans l'onglet Comptes."],
   }),
+  'reglement-carte': () => {
+    const card = appData.accounts.find(a => a.cardType === 'deferred' && a.autoSettle), next = card && nextSettlement(card);
+    return {
+      title: '💳 Règlement automatique de la carte',
+      lead: 'Au jour d’arrêté de la carte, le total de ses achats passe tout seul du compte choisi vers la carte : plus de virement à saisir à la main.',
+      how: [
+        'Le montant est celui de la période : achats moins remboursements, du jour d’arrêté au jour d’arrêté suivant.',
+        'Il se met à jour à chaque achat saisi (ou collé depuis la banque), jusqu’au prélèvement de la banque ; ensuite il ne bouge plus.',
+        'Le virement apparaît dans les deux comptes, comme un virement ordinaire, avec la note « Règlement automatique de la carte ».',
+        'Si vous le modifiez ou le supprimez, l’application ne le touche plus pour cette période.',
+      ],
+      example: next ? `Le ${formatDate(next.date)}, ${fmt(next.amount)} passeront de « ${esc(card.autoSettle.account)} » vers « ${esc(card.name)} » (montant à ce jour).` : '',
+      tips: ['Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois (l’application vous prévient).'],
+    };
+  },
 };
 
 // ── MODE DISCRET, TENDANCE, « DANS LES 7 JOURS », SUGGESTIONS DE SAISIE, ANNULATION ──────────────────────

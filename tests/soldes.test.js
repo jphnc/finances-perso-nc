@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2075,4 +2075,128 @@ test('encours des cartes : plafond restant sous chaque paiement, carte par carte
   assert.match(A.encoursLeftHtml(800, 1000), /Plafond restant[\s\S]*var\(--accent\)[\s\S]*800/);
   assert.match(A.encoursLeftHtml(400, 1000), /#ef9f27/);
   assert.match(A.encoursLeftHtml(-300, 1000), /Plafond dépassé de[\s\S]*var\(--danger\)[\s\S]*>300/);
+});
+
+// ── Règlement automatique de la carte ──
+// Carte arrêtée le 24, prélevée le 1er (règle de la banque depuis le 20/11). Période en cours : 24/11 → 23/12, arrêté le 24/12.
+const carteReglement = () => ({
+  accounts: [{ name: 'courant', initialBalance: 500000 }, { name: 'carte', cardType: 'deferred', billingCycleDay: 24, billingDebitDay: 1, debitRuleFrom: '2026-11-20' }, { name: 'epargne' }],
+  operations: [
+    op({ id: 'av', account: 'carte', date: '2026-11-10', type: 'debit', amount: 9999, label: 'période précédente' }),
+    op({ id: 'a1', account: 'carte', date: '2026-11-25', type: 'debit', amount: 100000, label: 'achat un' }),
+    op({ id: 'a2', account: 'carte', date: '2026-12-02', type: 'debit', amount: 220000, label: 'achat deux' }),
+    op({ id: 'r1', account: 'carte', date: '2026-12-05', type: 'credit', amount: 6000, label: 'remboursement' }),
+  ],
+});
+const reglement = (today = '2026-12-12', extra) => {
+  const data = carteReglement();
+  if (extra) extra(data);
+  const A = loadAt(data, today + 'T10:00:00'), card = A.getData().accounts[1];
+  card.autoSettle = { account: 'courant', key: 'k1', from: A.firstSettlementReset(card, today) };
+  return A;
+};
+const legsOf = A => A.getData().operations.filter(o => o.auto).sort((a, b) => a.id.localeCompare(b.id));
+
+test('règlement automatique : le total de la période (achats moins remboursements) passe du courant vers la carte au jour d’arrêté', () => {
+  const A = reglement(), card = A.getData().accounts[1];
+  assert.equal(card.autoSettle.from, '2026-12-24');
+  assert.equal(A.reconcileCards('2026-12-12'), true);
+  const [c, d] = legsOf(A);
+  assert.deepEqual([d.id, d.account, d.type, d.amount, d.date, d.label, d.opType], ['rc-k1-20261224-d', 'courant', 'debit', 314000, '2026-12-24', '[carte]', 'Virement']);
+  assert.deepEqual([c.id, c.account, c.type, c.amount, c.date, c.label, c.opType], ['rc-k1-20261224-c', 'carte', 'credit', 314000, '2026-12-24', '[courant]', 'Virement']);
+  assert.equal(A.reconcileCards('2026-12-12'), false);                                  // rien de plus à faire
+  assert.equal(A.calcBalanceAsOf('courant', '2026-12-23'), 500000);
+  assert.equal(A.calcBalanceAsOf('courant', '2026-12-24'), 500000 - 314000);
+  const avant = A.calcBalanceAsOf('carte', '2026-12-23');
+  assert.equal(A.calcBalanceAsOf('carte', '2026-12-26') - avant, 314000);               // approvisionnée avant le prélèvement
+  assert.equal(A.calcBalanceAsOf('carte', '2026-12-31'), avant);                        // achats comptés le 31/12 : la carte revient où elle était
+  assert.equal(A.nextSettlement(card, '2026-12-12').amount, 314000);
+  assert.deepEqual(A.getData().operations.filter(o => o.id === 'av').length, 1);        // la période précédente n'est pas touchée
+});
+
+test('règlement automatique : le montant suit les achats jusqu’au prélèvement de la banque, puis ne bouge plus', () => {
+  const A = reglement();
+  A.reconcileCards('2026-12-12');
+  A.getData().operations.push(op({ id: 'a3', account: 'carte', date: '2026-12-15', type: 'debit', amount: 150000, label: 'achat trois' }));
+  assert.equal(A.reconcileCards('2026-12-15'), true);
+  assert.deepEqual(legsOf(A).map(o => [o.amount, o.auto.amount]), [[464000, 464000], [464000, 464000]]);
+  A.getData().operations.push(op({ id: 'a4', account: 'carte', date: '2026-12-30', type: 'debit', amount: 5000, label: 'après l’arrêté' }));
+  A.reconcileCards('2026-12-30');
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20261224-d')).amount, 464000);        // période suivante : pas dans celle-ci
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20270124-d')).amount, 5000);          // …mais dans son règlement du 24/01
+  A.getData().operations.push(op({ id: 'a5', account: 'carte', date: '2026-12-20', type: 'debit', amount: 1000, label: 'saisi trop tard' }));
+  assert.equal(A.reconcileCards('2027-01-01'), true);                                   // le jour du prélèvement : encore mis à jour
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20261224-d')).amount, 465000);
+  A.getData().operations.push(op({ id: 'a6', account: 'carte', date: '2026-12-21', type: 'debit', amount: 2000, label: 'après le prélèvement' }));
+  A.reconcileCards('2027-01-02');
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20261224-d')).amount, 465000);        // la banque a prélevé : figé
+});
+
+test('règlement automatique : modifié ou supprimé à la main, il n’est plus touché ; une période d’avant le début n’est jamais créée', () => {
+  const A = reglement();
+  A.reconcileCards('2026-12-12');
+  for (const leg of legsOf(A)) leg.amount = 300000;                                     // l'utilisateur a corrigé le montant
+  A.getData().operations.push(op({ id: 'a3', account: 'carte', date: '2026-12-15', type: 'debit', amount: 150000, label: 'achat trois' }));
+  assert.equal(A.reconcileCards('2026-12-15'), false);
+  assert.deepEqual(legsOf(A).map(o => o.amount), [300000, 300000]);
+  const B = reglement();
+  B.reconcileCards('2026-12-12');
+  B.dropOps(o => !o.auto);                                                              // supprimé à la main (avec trace de suppression)
+  assert.equal(B.reconcileCards('2026-12-13'), false);
+  assert.equal(legsOf(B).length, 0);
+  const C = reglement('2026-12-12');
+  C.getData().accounts[1].autoSettle.from = '2027-01-24';
+  assert.equal(C.reconcileCards('2026-12-12'), false);                                  // le règlement de décembre n'est pas automatique
+});
+
+test('règlement automatique : remboursements plus grands que les achats, compte disparu, carte sans option', () => {
+  const A = reglement('2026-12-12', d => { d.operations = d.operations.filter(o => o.id === 'r1'); });
+  assert.equal(A.reconcileCards('2026-12-12'), false);                                  // rien à régler : aucun virement créé
+  const B = reglement();
+  B.reconcileCards('2026-12-12');
+  B.getData().operations = B.getData().operations.filter(o => o.auto || o.id === 'r1' || o.id === 'av');   // les achats disparaissent
+  assert.equal(B.reconcileCards('2026-12-13'), true);
+  assert.deepEqual(legsOf(B).map(o => o.amount), [0, 0]);                               // virement ramené à zéro, pas de trace de suppression
+  const C = reglement();
+  C.getData().accounts[0].name = 'autre';                                               // le compte débité n'existe plus sous ce nom
+  assert.equal(C.reconcileCards('2026-12-12'), false);
+  const D = loadAt(carteReglement(), '2026-12-12T10:00:00');
+  assert.equal(D.reconcileCards('2026-12-12'), false);
+});
+
+test('règlement automatique : à l’activation, virements saisis à la main et échéance provisoire remplacés, avertissement en double', () => {
+  const A = reglement('2026-12-12', d => {
+    const leg = (id, account, type, label, date) => op({ id, account, date, type, amount: 345500, label, opType: 'Virement', category: 'Virement' });
+    d.operations.push(leg('m1', 'courant', 'debit', '[carte]', '2026-12-27'), leg('m2', 'carte', 'credit', '[courant]', '2026-12-27'),
+      leg('m3', 'courant', 'debit', '[carte]', '2026-11-25'), leg('m4', 'carte', 'credit', '[courant]', '2026-11-25'),
+      op({ id: 'prog', opType: 'Programmee', account: 'courant', date: '2026-07-27', nextPayment: '2026-07-27', type: 'debit', amount: 95000, label: '[carte]', virementDest: 'carte', detail: 'mensuelle', exceptions: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'] }));
+  });
+  const card = A.getData().accounts[1], plan = A.settlementActivationPlan(card, 'courant', '2026-12-12');
+  assert.equal(plan.firstReset, '2026-12-24');
+  assert.deepEqual(plan.legs.map(o => o.id).sort(), ['m1', 'm2']);                       // celui du 25/11 appartient à la période d'avant : gardé
+  assert.deepEqual(plan.placeholders.map(o => o.id), ['prog']);                           // l'estimation de 95 000 F reste, sauf les mois réglés automatiquement
+  assert.equal(A.firstSettlementReset(card, '2026-12-24'), '2026-12-24');                // le jour même de l'arrêté : cette période est réglée aussi
+  assert.equal(A.firstSettlementReset(card, '2026-12-25'), '2027-01-24');
+  const avantReglement = A.calcBalanceAsOf('courant', '2027-01-31');
+  A.reconcileCards('2026-12-12');
+  assert.deepEqual(A.getData().operations.find(o => o.id === 'prog').exceptions.slice(-1), ['2026-12']);   // décembre : le règlement automatique remplace l'estimation
+  assert.equal(A.reconcileCards('2026-12-12'), false);
+  assert.ok(A.calcBalanceAsOf('courant', '2027-01-31') < avantReglement + 345500);        // janvier garde son estimation de 95 000 F
+  const codes = A.checkTransferRisks('courant', 'carte', 345500, '2026-12-27', '2026-12-12').map(w => w.code);
+  assert.ok(codes.includes('auto'));
+  assert.ok(!A.checkTransferRisks('courant', 'carte', 345500, '2027-03-10', '2026-12-12').map(w => w.code).includes('auto'));
+});
+
+test('règlement automatique : deux appareils qui ajoutent des achats se retrouvent avec le même montant après réunion', () => {
+  const start = () => { const A = reglement(); A.reconcileCards('2026-12-12'); return JSON.parse(JSON.stringify(A.getData())); };
+  const base = start();
+  const withPurchase = (id, amount) => { const d = JSON.parse(JSON.stringify(base)); d.operations.push(op({ id, account: 'carte', date: '2026-12-15', type: 'debit', amount, label: id })); return d; };
+  const phone = loadAt(withPurchase('tel', 10000), '2026-12-15T10:00:00'), pc = loadAt(withPurchase('pc', 20000), '2026-12-15T10:00:00');
+  phone.reconcileCards('2026-12-15'); pc.reconcileCards('2026-12-15');
+  const merged = phone.mergeAppData(phone.getData(), pc.getData());
+  const final = loadAt(merged, '2026-12-15T10:00:00');
+  assert.equal(final.reconcileCards('2026-12-15'), true);
+  assert.deepEqual(legsOf(final).map(o => o.amount), [344000, 344000]);                   // 314 000 + 10 000 + 20 000
+  assert.equal(final.reconcileCards('2026-12-15'), false);
+  assert.equal(legsOf(final).length, 2);                                                 // jamais de doublon : mêmes identifiants des deux côtés
 });

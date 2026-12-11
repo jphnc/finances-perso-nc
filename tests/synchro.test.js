@@ -13,7 +13,7 @@ function extract(name) {
   return src.slice(i + 1, src.indexOf('\n}\n', i) + 3);
 }
 const NAMES = ['setPref', 'writeData', 'saveLocal', 'dropOps', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys', 'stampChanges', 'dataSignature', 'isValidData',
-  'mergeAppData', 'cleanData', 'getPwdHash', 'oneAtATime', 'driveRequest', 'driveError', 'findOrCreateFile', 'driveRevision', 'downloadFromDrive', 'safeBackup',
+  'mergeAppData', 'cleanData', 'reconcileCards', 'settleCardsNow', 'getPwdHash', 'oneAtATime', 'driveRequest', 'driveError', 'findOrCreateFile', 'driveRevision', 'downloadFromDrive', 'safeBackup',
   'appOpen', 'applyRemotePassword', 'receiveFromDrive', 'sendToDrive', 'driveExchange', 'uploadToDrive', 'replaceData', 'checkRestorable', 'forgetAccount'];
 const CODE = NAMES.map(extract).join('\n');
 
@@ -56,6 +56,7 @@ function device(drive, data, store = {}) {
   const body = `let appData = init, accessToken = null, driveFileId = null, syncRunning = 0, unlocked = true, driveNews = '', exchangeQueue = null, backups = 0, renders = 0, storageFull = false;
     const alerts = [], alert = m => alerts.push(m);
     const FILE_NAME = 'comptes_data.json';
+    const today = () => new Date().toISOString().slice(0, 10);
     const updateConnBadge = () => {}, updateSyncStatus = () => {}, scheduleDirBackup = () => {}, renderAll = () => { renders++; }, toast = () => {}, autoBackup = () => { backups++; };
     ${CODE}
     return { ${NAMES.join(', ')}, data: () => appData, connect: () => { accessToken = 'jeton'; }, backups: () => backups, renders: () => renders, alerts, full: () => storageFull };`;

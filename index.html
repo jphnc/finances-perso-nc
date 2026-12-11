@@ -489,6 +489,11 @@
         <label>Plafond carte (F CFP)
           <input type="number" id="cfg-card-limit" min="0" placeholder="500000" inputmode="numeric"/>
         </label>
+        <label class="check-row"><input type="checkbox" id="cfg-card-auto"/> <span>Régler la carte automatiquement au jour d’arrêté</span><button type="button" class="info-btn" data-help="reglement-carte" aria-label="Aide" aria-haspopup="dialog">i</button></label>
+        <label id="cfg-card-auto-wrap" class="hidden">Compte débité
+          <select id="cfg-card-auto-account"></select>
+        </label>
+        <p id="cfg-card-auto-hint" class="field-hint"></p>
         <button id="btn-save-card-cfg" class="btn-primary" style="background:var(--accent)">💾 Enregistrer la config carte</button>
       </div>
     </details>
@@ -974,7 +979,7 @@
       <div class="help-body hidden">
         <p><b>Gestion des comptes</b> : créer, renommer ou supprimer un compte.</p>
         <p><b>Comptes inclus dans le solde total</b> : décochez un compte pour l'exclure du solde affiché en haut.</p>
-        <p><b>Carte à débit différé</b> : configurez le jour de remise à zéro et le plafond pour une carte bancaire.</p>
+        <p><b>Carte à débit différé</b> : configurez le jour d'arrêté (remise à zéro), le jour de prélèvement et le plafond pour une carte bancaire. Vous pouvez aussi la faire régler automatiquement : au jour d'arrêté, le total de la période passe du compte choisi vers la carte.</p>
         <p><b>Synchronisation Drive</b> : automatique quand vous êtes connecté. ⬆️ synchronise tout de suite ; ⬇️ remplace les données de cet appareil par celles de Drive (avec confirmation).</p>
         <p><b>Sauvegardes</b> : l'app garde automatiquement 5 copies de secours différentes (prises à l'ouverture et avant un remplacement des données). Téléchargez une sauvegarde ou restaurez depuis un fichier. Une restauration remplace vos données, y compris sur Drive et vos autres appareils ; une copie de secours est faite juste avant.</p>
         <p><b>Mot de passe</b> : protégez l'accès à l'application. Synchronisé via Drive entre tous vos appareils. Il verrouille l'écran ; il ne chiffre pas les données (appareil, Drive, fichiers de sauvegarde) : protégez aussi l'appareil lui-même.</p>
