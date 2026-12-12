@@ -330,6 +330,11 @@ function cleanData(data) {
     toNumber(o, 'amount');
     toNumber(o, 'billingShift');
     for (const k of ['nextPayment', 'endDate', 'debitDate', 'lastPayment']) dropBadDate(o, k);
+    if (o.installment !== undefined) {
+      const i = o.installment;
+      if (i && typeof i === 'object' && /^[\w-]+$/.test(String(i.id)) && Number.isInteger(i.n) && Number.isInteger(i.total) && i.n >= 1 && i.total >= 2 && i.n <= i.total && i.total <= 60) o.installment = { id: String(i.id), n: i.n, total: i.total };
+      else delete o.installment;
+    }
     if (o.exceptions !== undefined) o.exceptions = (Array.isArray(o.exceptions) ? o.exceptions : []).filter(m => /^\d{4}-\d{2}$/.test(m));
   }
   for (const a of data.accounts || []) {
@@ -1074,6 +1079,7 @@ function debitDateOf(id, account, date) {
 function refreshEntryDebit() {
   const g = id => document.getElementById(id).value;
   showDebitField('inp-debit', g('inp-account-name'), g('inp-date'), false);
+  refreshEntryInstallments();
 }
 function refreshEditDebit() {
   const g = id => document.getElementById(id).value;
@@ -1086,6 +1092,76 @@ function setDebitField(id, chosen) {
   const input = document.getElementById(id);
   input.value = chosen || '';
   if (chosen) input.dataset.manual = '1'; else delete input.dataset.manual;
+}
+
+// ── PAIEMENT EN PLUSIEURS FOIS (carte à débit différé) ───────────────────────
+// Un achat est découpé en paiements égaux, un par mois, au même jour du mois ; chacun est une opération de la carte à sa date
+// (op.installment = { id du groupe, n° du paiement, nombre de paiements }). Il compte dans les périodes et l'encours à sa date.
+function addMonthsClamped(dateStr, months) {
+  const y = +dateStr.slice(0, 4), m = +dateStr.slice(5, 7) - 1, day = +dateStr.slice(8, 10);
+  const last = new Date(y, m + months + 1, 0).getDate();
+  return localDateStr(new Date(y, m + months, Math.min(day, last)));       // un 31 devient le dernier jour des mois plus courts
+}
+// Montants égaux ; le dernier paiement prend l'arrondi
+function splitInstallments(amount, count) {
+  const base = Math.floor(amount / count);
+  return Array.from({ length: count }, (_, i) => (i === count - 1 ? amount - base * (count - 1) : base));
+}
+function buildInstallmentOps(template, amount, count, newId = uid) {
+  const group = newId(), parts = splitInstallments(amount, count);
+  return parts.map((part, i) => {
+    const o = { ...template, id: newId(), date: addMonthsClamped(template.date, i), amount: part, installment: { id: group, n: i + 1, total: count } };
+    if (template.debitDate) o.debitDate = addMonthsClamped(template.debitDate, i);
+    return o;
+  });
+}
+// « Paiement 2 sur 3 » (vide pour une opération ordinaire)
+function installmentText(op) {
+  const i = op && op.installment;
+  return i && i.total > 1 ? 'Paiement ' + i.n + ' sur ' + i.total : '';
+}
+// Les paiements qui suivent celui-ci dans le même échelonnement, dans l'ordre
+function laterInstallments(op, operations = appData.operations) {
+  const g = op.installment;
+  if (!g) return [];
+  return operations.filter(o => o.installment && o.installment.id === g.id && o.installment.n > g.n)
+    .sort((a, b) => a.installment.n - b.installment.n);
+}
+// Reporte sur les paiements suivants ce qui a changé dans celui-ci (seuls les champs modifiés sont repris : le dernier paiement
+// garde son arrondi si on ne change que le libellé) ; les dates restent un mois d'écart l'une de l'autre
+function propagateInstallment(op, before, later) {
+  for (const l of later) {
+    for (const k of ['label', 'category', 'comment', 'type', 'account', 'amount']) {
+      if (op[k] !== before[k]) l[k] = op[k];
+    }
+    const months = l.installment.n - op.installment.n;
+    if (op.date !== before.date) l.date = addMonthsClamped(op.date, months);
+    if (op.debitDate !== before.debitDate) l.debitDate = op.debitDate ? addMonthsClamped(op.debitDate, months) : undefined;
+    l.billingShift = undefined;
+  }
+}
+// Phrase sous le montant : « 3 paiements du 12/12/2026 au 12/02/2027 : 33 333 F chacun (le dernier : 33 334 F). »
+function installmentSummary(amount, count, date) {
+  if (amount < count) return 'Montant trop petit pour ' + count + ' paiements.';
+  const parts = splitInstallments(amount, count);
+  return count + ' paiements du ' + formatDate(date) + ' au ' + formatDate(addMonthsClamped(date, count - 1)) + ' : ' + fmt(parts[0])
+    + ' chacun' + (parts[count - 1] !== parts[0] ? ' (le dernier : ' + fmt(parts[count - 1]) + ')' : '') + '.';
+}
+// Choix proposé à la saisie : seulement pour une dépense sur une carte à débit différé
+function entryInstallments() {
+  const wrap = document.getElementById('inp-inst-wrap');
+  if (!wrap || wrap.classList.contains('hidden')) return 1;
+  return Math.max(1, parseInt(document.getElementById('inp-inst').value, 10) || 1);
+}
+function refreshEntryInstallments() {
+  const wrap = document.getElementById('inp-inst-wrap'), select = document.getElementById('inp-inst');
+  if (!wrap) return;
+  const acc = (appData.accounts || []).find(a => a.name === document.getElementById('inp-account-name').value);
+  const show = !!acc && acc.cardType === 'deferred' && document.getElementById('inp-type').value === 'debit';
+  wrap.classList.toggle('hidden', !show);
+  if (!show) select.value = '1';
+  const count = entryInstallments(), amount = parseAmount(document.getElementById('inp-amount').value), date = document.getElementById('inp-date').value;
+  document.getElementById('inp-inst-hint').textContent = count > 1 && amount !== null && date ? installmentSummary(amount, count, date) : '';
 }
 
 function calcBillingBalance(accountName, refDate) {
@@ -1360,7 +1436,15 @@ function firstSettlementReset(card, todayStr = today(), delay = 0) {
 }
 // Jours d'arrêté concernés : depuis le premier réglé jusqu'à deux mois devant nous
 function settlementResets(card, todayStr = today()) {
-  const out = [], limit = addDays(todayStr, 62);
+  const out = [];
+  let limit = addDays(todayStr, 62);
+  const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  for (const o of appData.operations) {
+    // paiements en plusieurs fois à venir : on prépare aussi les règlements de leurs périodes
+    if (o.installment && o.account === card.name && isDay(o.date) && addDays(o.date, 31) > limit) limit = addDays(o.date, 31);
+    // règlements déjà créés : toujours remis à jour, même si les achats ont disparu depuis
+    if (o.auto && o.auto.key === card.autoSettle.key && isDay(o.auto.reset) && o.auto.reset > limit) limit = o.auto.reset;
+  }
   let reset = card.autoSettle.from;
   for (let i = 0; i < 48 && reset <= limit; i++) { out.push(reset); reset = nextResetDate(card.billingCycleDay, reset); }
   return out;
@@ -1393,7 +1477,11 @@ function reconcileCards(todayStr = today()) {
         && leg.account === (leg === legs.d ? auto.account : card.name));
       if (touched(legs.d) || touched(legs.c)) continue;                                    // modifié à la main
       const total = Math.max(0, calcBillingBalance(card.name, new Date(end + 'T00:00:00')) || 0);
-      if (!total && !legs.d && !legs.c) continue;
+      if (!total) {                       // plus rien à régler : les virements non modifiés disparaissent (sans trace : de nouveaux achats les feront revenir)
+        const gone = [legs.d, legs.c].filter(Boolean);
+        if (gone.length) { appData.operations = appData.operations.filter(o => !gone.includes(o)); changed = true; }
+        continue;
+      }
       for (const side of ['d', 'c']) {
         if (!legs[side]) {
           const debit = side === 'd';
@@ -2320,7 +2408,9 @@ function cleanComment(text) {
   return c || undefined;
 }
 function commentHtml(op, tag = 'div') {
-  return op.comment ? `<${tag} class="op-comment">📝 ${esc(op.comment)}</${tag}>` : '';
+  const inst = installmentText(op);
+  return (inst ? `<${tag} class="op-comment">💳 ${esc(inst)}</${tag}>` : '')
+    + (op.comment ? `<${tag} class="op-comment">📝 ${esc(op.comment)}</${tag}>` : '');
 }
 // Un texte commençant comme une formule serait calculé par le tableur : on le garde comme texte
 function safeCell(value) {
@@ -2460,14 +2550,17 @@ document.getElementById('form-expense').addEventListener('submit', async (e) => 
     comment: cleanComment(document.getElementById('inp-comment').value),
     debitDate: debitDateOf('inp-debit', accountName, document.getElementById('inp-date').value),
   };
+  const count = entryInstallments();
+  if (count > 1 && newAmount < count) { toast('⚠️ Montant trop petit pour ' + count + ' paiements'); return; }
+  const ops = count > 1 ? buildInstallmentOps(op, newAmount, count) : [op];
   // garde-fou : doublon, date très éloignée, montant inhabituel → on demande confirmation (rien n'est perdu si on corrige)
-  const risks = checkOperationRisks(op, today());
+  const risks = checkOperationRisks(ops[0], today());
   if (risks.length) {
     const answer = await askConfirm({ title: 'Vérifiez cette opération', lines: risks.map(r => r.text), newLabel: '🆕 Nouvelle saisie' });
     if (answer === 'new') startNewEntry('expense');
     if (answer !== true) return;
   }
-  appData.operations.push(op);
+  appData.operations.push(...ops);
   setPref('finances_last_account', accountName);
   saveLocal();
   renderAll();
@@ -2475,7 +2568,8 @@ document.getElementById('form-expense').addEventListener('submit', async (e) => 
   fb.classList.remove('hidden');
   setTimeout(() => fb.classList.add('hidden'), 2000);
   resetExpenseEntry();
-  toastAction(`✅ ${op.type === 'credit' ? 'Revenu' : 'Dépense'} de ${fmt(op.amount)} enregistré(e) sur ${accountName}`, 'Annuler', () => undoAdded([op.id]));
+  toastAction(count > 1 ? `✅ Dépense de ${fmt(newAmount)} en ${count} fois enregistrée sur ${accountName}`
+    : `✅ ${op.type === 'credit' ? 'Revenu' : 'Dépense'} de ${fmt(op.amount)} enregistré(e) sur ${accountName}`, 'Annuler', () => undoAdded(ops.map(o => o.id)));
   if (accessToken) uploadToDrive().catch(err => toast('⚠️ ' + err.message));
 });
 
@@ -2515,6 +2609,7 @@ function setExpenseType(type) {
   const cat = document.getElementById('inp-category');
   if (type === 'credit' && cat.value !== 'Revenus' && [...cat.options].some(o => o.value === 'Revenus')) cat.value = 'Revenus';
   else if (type === 'debit' && cat.value === 'Revenus' && cat.options.length) cat.value = cat.options[0].value;
+  refreshEntryInstallments();
   renderQuickSuggestions();
 }
 document.querySelectorAll('#form-expense .seg-btn').forEach(b =>
@@ -3758,6 +3853,18 @@ const HELP_TOPICS = {
     ],
     example: '',
     tips: ["Après l'enregistrement, la carte apparaît avec son prélèvement et son encours dans l'onglet Comptes."],
+  }),
+  'plusieurs-fois': () => ({
+    title: '💳 Paiement en plusieurs fois',
+    lead: 'Pour un achat par carte payé en plusieurs mensualités : vous saisissez le total une seule fois, l’application crée un paiement par mois.',
+    how: [
+      'Le montant saisi est le total de l’achat. Il est partagé en paiements égaux ; le dernier prend l’arrondi s’il y en a un.',
+      'Le premier paiement est à la date de l’achat, les suivants le même jour des mois suivants (le dernier jour du mois s’il est plus court).',
+      'Chaque paiement compte à sa date : dans la période de la carte, dans l’encours des 30 jours et dans le plafond restant, comme un achat ordinaire.',
+      'Chaque paiement porte la mention « Paiement 2 sur 3 ». Si vous en modifiez ou supprimez un, l’application demande s’il faut aussi changer les suivants.',
+    ],
+    example: '',
+    tips: ['Si le règlement automatique de la carte est activé, chaque paiement est repris dans le règlement de sa période.'],
   }),
   'reglement-carte': () => {
     const card = appData.accounts.find(a => a.cardType === 'deferred' && a.autoSettle), next = card && nextSettlement(card);
@@ -5525,7 +5632,7 @@ document.getElementById('btn-export-csv').addEventListener('click', () => {
   const rows = ops.map(op => {
     const debit = op.type === 'debit' ? op.amount : '';
     const credit = op.type === 'credit' ? op.amount : '';
-    return [op.date, csvField(op.label), debit, credit, csvField(op.account), csvField(op.category), csvField(op.opType), op.comment ? csvText(safeCell(op.comment)) : ''].join(';');
+    return [op.date, csvField(op.label), debit, credit, csvField(op.account), csvField(op.category), csvField(op.opType), (installmentText(op) || op.comment) ? csvText(safeCell([installmentText(op), op.comment].filter(Boolean).join(' · '))) : ''].join(';');
   }).join('\n');
 
   const blob = new Blob([BOM + header + rows], { type: 'text/csv;charset=utf-8' });
@@ -5895,7 +6002,7 @@ function getQuickSuggestions(type, limit, todayStr) {
   const norm = s => String(s || '').trim().toLowerCase();
   const groups = new Map();
   for (const o of appData.operations) {
-    if (o.opType === 'Programmee' || o.opType === 'Virement' || o.type !== type || !o.label || !o.date) continue;
+    if (o.opType === 'Programmee' || o.opType === 'Virement' || o.type !== type || !o.label || !o.date || (o.installment && o.installment.n > 1)) continue;
     if (/^\[.+\]$/.test(o.label) || !(o.amount > 0)) continue;
     const k = norm(o.label);
     let g = groups.get(k);
@@ -8061,6 +8168,7 @@ function openEditModal(op) {
   document.getElementById('edit-op-label').value    = op.label;
   document.getElementById('edit-op-amount').value   = op.amount;
   document.getElementById('edit-op-comment').value  = op.comment || '';
+  document.getElementById('edit-op-inst').textContent = laterInstallments(op).length ? installmentText(op) + ' : vous pourrez aussi modifier les suivants.' : installmentText(op);
   const isVir = op.opType === 'Virement' || (op.label && op.label.match(/^\[.+\]$/));
   document.getElementById('edit-op-type').value     = isVir ? 'virement' : op.type;
   document.getElementById('edit-op-account').value  = op.account;
@@ -8156,6 +8264,8 @@ function toggleEditDest() {
 document.getElementById('edit-op-type').addEventListener('change', toggleEditDest);
 for (const id of ['edit-op-type', 'edit-op-account', 'edit-op-date']) document.getElementById(id).addEventListener('change', refreshEditDebit);
 for (const id of ['inp-account-name', 'inp-date']) document.getElementById(id).addEventListener('change', refreshEntryDebit);
+for (const id of ['inp-amount', 'inp-date']) document.getElementById(id).addEventListener('input', refreshEntryInstallments);
+document.getElementById('inp-inst').addEventListener('change', refreshEntryInstallments);
 // une date saisie à la main est gardée ; un champ vidé reprend la règle automatique
 for (const [id, refresh] of [['inp-debit', refreshEntryDebit], ['edit-op-debit', refreshEditDebit]]) {
   document.getElementById(id).addEventListener('change', e => {
@@ -8169,7 +8279,7 @@ document.getElementById('edit-op-cancel').addEventListener('click', () => {
   _editOpId = null;
 });
 
-document.getElementById('edit-op-confirm').addEventListener('click', () => {
+document.getElementById('edit-op-confirm').addEventListener('click', async () => {
   let op = appData.operations.find(o => o.id === _editOpId);
   if (!op) return;
   const typeVal = document.getElementById('edit-op-type').value;
@@ -8181,6 +8291,18 @@ document.getElementById('edit-op-confirm').addEventListener('click', () => {
   const comment = cleanComment(document.getElementById('edit-op-comment').value);
   if (amount === null) { toast('⚠️ Montant invalide (nombre supérieur à 0)'); return; }
   if (!date) { toast('⚠️ Date requise'); return; }
+
+  // paiement en plusieurs fois : si quelque chose change, on demande s'il faut aussi changer les suivants
+  const before = { date: op.date, label: op.label, amount: op.amount, type: op.type, account: op.account, category: op.category, comment: op.comment, debitDate: op.debitDate };
+  const later = op.installment && typeVal !== 'virement' ? laterInstallments(op) : [];
+  let scope = 'one';
+  if (later.length && (date !== op.date || label !== op.label || amount !== op.amount || typeVal !== op.type || account !== op.account
+      || category !== (op.category || 'Autre') || comment !== op.comment || debitDateOf('edit-op-debit', account, date) !== op.debitDate)) {
+    const answer = await askConfirm({ title: 'Paiement en plusieurs fois', okLabel: 'Celui-là et les suivants', newLabel: 'Seulement celui-là', cancelLabel: 'Annuler',
+      lines: [installmentText(op) + ' : il en reste ' + later.length + ' après lui.', 'Appliquer vos changements aussi aux paiements suivants ?'] });
+    if (answer === false) return;
+    scope = answer === true ? 'all' : 'one';
+  }
 
   const isScheduled = op.opType === 'Programmee';
 
@@ -8218,6 +8340,7 @@ document.getElementById('edit-op-confirm').addEventListener('click', () => {
   } else if (typeVal === 'virement') {
     const dest = document.getElementById('edit-op-dest').value;
     if (account === dest) { toast('⚠️ Source et destination identiques'); return; }
+    delete op.installment;                       // un virement n'est plus un paiement échelonné
     const converting = !isTransferLeg(op) && op.opType !== 'Virement';
     const partner = converting ? null : findTransferPartner(op, appData.operations);
     const result = applyTransferEdit(op, partner, converting, { date, amount, from: account, to: dest, comment });
@@ -8235,9 +8358,10 @@ document.getElementById('edit-op-confirm').addEventListener('click', () => {
     op.comment = comment;
     op.debitDate = debitDateOf('edit-op-debit', account, date);
     op.billingShift = undefined;
+    if (scope === 'all') propagateInstallment(op, before, later);
     if (isScheduled) delete op.virementDest; // au cas où le modèle était un virement avant
     if (partner) toast(`✅ Modifiée. Ce n'est plus un virement : l'autre côté reste sur « ${partner.account} », supprimez-le si besoin`, 7000);
-    else toast('✅ Opération modifiée');
+    else toast(scope === 'all' ? `✅ Modifiée, ainsi que les ${later.length} paiements suivants` : '✅ Opération modifiée');
   }
 
   if (isScheduled) op.nextPayment = date;
@@ -8254,21 +8378,29 @@ document.getElementById('edit-op-confirm').addEventListener('click', () => {
   _editOpId = null;
 });
 
-document.getElementById('edit-op-delete').addEventListener('click', () => {
+document.getElementById('edit-op-delete').addEventListener('click', async () => {
   const op = appData.operations.find(o => o.id === _editOpId);
   if (!op) return;
   const partner = isTransferLeg(op) ? findTransferPartner(op, appData.operations) : null;
-  const question = partner
-    ? `Supprimer ce virement de ${fmt(op.amount)} ? Les deux côtés seront supprimés (${op.account} et ${partner.account}).`
-    : 'Supprimer cette opération ?';
-  if (!confirm(question)) return;
-  const ids = [op.id, partner && partner.id];
+  const later = laterInstallments(op);
+  let ids = [op.id, partner && partner.id], message = partner ? '🗑 Virement supprimé (les deux côtés)' : '🗑 Opération supprimée';
+  if (later.length) {                           // paiement en plusieurs fois : seulement celui-là, ou aussi les suivants
+    const answer = await askConfirm({ title: 'Supprimer ce paiement ?', okLabel: 'Celui-là et les suivants', newLabel: 'Seulement celui-là', cancelLabel: 'Annuler',
+      lines: [installmentText(op) + ' : il en reste ' + later.length + ' après lui.'] });
+    if (answer === false) return;
+    if (answer === true) { ids = [op.id, ...later.map(o => o.id)]; message = `🗑 Ce paiement et les ${later.length} suivants sont supprimés`; }
+  } else {
+    const question = partner
+      ? `Supprimer ce virement de ${fmt(op.amount)} ? Les deux côtés seront supprimés (${op.account} et ${partner.account}).`
+      : 'Supprimer cette opération ?';
+    if (!confirm(question)) return;
+  }
   dropOps(o => !ids.includes(o.id));
   saveLocal();
   renderAll();
   document.getElementById('modal-edit-op').classList.add('hidden');
   _editOpId = null;
-  toast(partner ? '🗑 Virement supprimé (les deux côtés)' : '🗑 Opération supprimée');
+  toast(message);
   if (accessToken) uploadToDrive().catch(() => {});
 });
 

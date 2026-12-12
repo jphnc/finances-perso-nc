@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2156,7 +2156,11 @@ test('règlement automatique : remboursements plus grands que les achats, compte
   B.reconcileCards('2026-12-12');
   B.getData().operations = B.getData().operations.filter(o => o.auto || o.id === 'r1' || o.id === 'av');   // les achats disparaissent
   assert.equal(B.reconcileCards('2026-12-13'), true);
-  assert.deepEqual(legsOf(B).map(o => o.amount), [0, 0]);                               // virement ramené à zéro, pas de trace de suppression
+  assert.equal(legsOf(B).length, 0);                                                    // plus rien à régler : virements retirés, sans trace de suppression
+  assert.deepEqual(Object.keys(B.getData().deletedIds || {}), []);
+  B.getData().operations.push(op({ id: 'retour', account: 'carte', date: '2026-12-14', type: 'debit', amount: 9000, label: 'nouvel achat' }));
+  assert.equal(B.reconcileCards('2026-12-14'), true);
+  assert.deepEqual(legsOf(B).map(o => o.amount), [3000, 3000]);                         // un nouvel achat les fait revenir (achats 9 000 − remboursement 6 000)
   const C = reglement();
   C.getData().accounts[0].name = 'autre';                                               // le compte débité n'existe plus sous ce nom
   assert.equal(C.reconcileCards('2026-12-12'), false);
@@ -2259,4 +2263,129 @@ test('règlement automatique avec délai : le virement qui passe le mois suivant
   assert.deepEqual([d.date, d.amount], ['2027-01-02', 214000]);                          // 28/12 + 5 jours = 2 janvier
   const exceptions = A.getData().operations.find(o => o.id === 'prog').exceptions;
   assert.ok(exceptions.includes('2027-01') && !exceptions.includes('2026-12'));
+});
+
+// ── Paiement en plusieurs fois ──
+const echelonne = (A, amount = 600000, count = 6, date = '2026-12-12', extra = {}) => {
+  const ops = A.buildInstallmentOps(op({ account: 'carte', date, type: 'debit', label: 'achat en plusieurs fois', category: 'Divers', ...extra }), amount, count);
+  A.getData().operations.push(...ops);
+  return ops;
+};
+
+test('plusieurs fois : mêmes jours du mois (le dernier jour quand le mois est plus court), années bissextiles comprises', () => {
+  const A = load({ accounts: [], operations: [] });
+  assert.deepEqual([0, 1, 2, 3, 4].map(n => A.addMonthsClamped('2026-12-31', n)), ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+  assert.deepEqual([0, 1, 12].map(n => A.addMonthsClamped('2027-01-31', n)), ['2027-01-31', '2027-02-28', '2028-01-31']);
+  assert.equal(A.addMonthsClamped('2027-12-31', 2), '2028-02-29');
+  assert.equal(A.addMonthsClamped('2026-11-15', 3), '2027-02-15');
+});
+
+test('plusieurs fois : montants égaux, le dernier paiement prend l’arrondi, rien ne se perd', () => {
+  const A = load({ accounts: [], operations: [] });
+  assert.deepEqual(A.splitInstallments(300000, 3), [100000, 100000, 100000]);
+  assert.deepEqual(A.splitInstallments(100000, 3), [33333, 33333, 33334]);
+  assert.deepEqual(A.splitInstallments(10, 4), [2, 2, 2, 4]);
+  assert.deepEqual(A.splitInstallments(5, 5), [1, 1, 1, 1, 1]);
+  for (const [amount, count] of [[99999, 7], [1234567, 12], [12, 12], [100, 3]]) {
+    const parts = A.splitInstallments(amount, count);
+    assert.equal(parts.length, count);
+    assert.equal(parts.reduce((s, x) => s + x, 0), amount);
+    assert.ok(parts.every(x => Number.isInteger(x) && x >= 1));
+  }
+  assert.match(A.installmentSummary(100000, 3, '2026-12-12'), /^3 paiements du 12\/12\/2026 au 12\/02\/2027 : 33.333 F chacun \(le dernier : 33.334 F\)\.$/);
+  assert.match(A.installmentSummary(300000, 3, '2026-12-12'), /^3 paiements du 12\/12\/2026 au 12\/02\/2027 : 100.000 F chacun\.$/);
+  assert.equal(A.installmentSummary(2, 3, '2026-12-12'), 'Montant trop petit pour 3 paiements.');
+});
+
+test('plusieurs fois : un paiement par mois, numérotés, avec un identifiant de groupe commun ; la saisie d’origine n’est pas modifiée', () => {
+  const A = load({ accounts: [], operations: [] });
+  const template = op({ id: 'modele', account: 'carte', date: '2026-12-31', type: 'debit', label: 'achat', debitDate: '2027-01-01', comment: 'note' });
+  const ops = A.buildInstallmentOps(template, 100000, 3);
+  assert.deepEqual(ops.map(o => [o.date, o.amount, o.installment.n, o.installment.total, o.debitDate]), [
+    ['2026-12-31', 33333, 1, 3, '2027-01-01'], ['2027-01-31', 33333, 2, 3, '2027-02-01'], ['2027-02-28', 33334, 3, 3, '2027-03-01']]);
+  assert.equal(new Set(ops.map(o => o.id)).size, 3);
+  assert.ok(!ops.some(o => o.id === 'modele'));
+  assert.equal(new Set(ops.map(o => o.installment.id)).size, 1);
+  assert.ok(ops.every(o => o.account === 'carte' && o.type === 'debit' && o.label === 'achat' && o.comment === 'note'));
+  assert.deepEqual([template.id, template.date, template.installment], ['modele', '2026-12-31', undefined]);
+  assert.equal(A.installmentText(ops[1]), 'Paiement 2 sur 3');
+  assert.equal(A.installmentText(template), '');
+  assert.deepEqual(A.laterInstallments(ops[0], ops).map(o => o.installment.n), [2, 3]);
+  assert.deepEqual(A.laterInstallments(ops[2], ops), []);
+  assert.deepEqual(A.laterInstallments(template, ops), []);
+});
+
+test('plusieurs fois : chaque paiement ne compte qu’à sa date (période de la carte, solde), pas avant', () => {
+  const A = reglement('2026-12-12'), B = reglement('2026-12-12');
+  echelonne(A, 600000, 6);
+  const jour = new Date('2026-12-12T00:00:00');
+  assert.equal(A.calcBillingBalance('carte', jour) - B.calcBillingBalance('carte', jour), 100000);     // seul le premier paiement est à ce jour
+  assert.equal(A.calcBillingBalance('carte', new Date('2027-01-23T00:00:00')), 100000);                 // la période suivante : le deuxième paiement
+  const ecart = date => A.calcBalanceAsOf('carte', date) - B.calcBalanceAsOf('carte', date);
+  assert.deepEqual(['2026-12-30', '2026-12-31', '2027-01-30', '2027-01-31', '2027-05-31'].map(ecart), [0, -100000, -100000, -200000, -600000]);   // un paiement après l'autre, à son prélèvement
+});
+
+test('plusieurs fois : le règlement automatique de la carte reprend chaque paiement dans sa période, jusqu’au dernier', () => {
+  const A = reglement('2026-12-12', undefined, 2);
+  A.reconcileCards('2026-12-12');
+  echelonne(A, 600000, 6);
+  assert.equal(A.reconcileCards('2026-12-12'), true);
+  const debits = legsOf(A).filter(o => o.type === 'debit').sort((a, b) => a.date.localeCompare(b.date));
+  assert.deepEqual(debits.map(o => [o.date, o.amount]), [
+    ['2026-12-26', 414000], ['2027-01-26', 100000], ['2027-02-26', 100000], ['2027-03-26', 100000], ['2027-04-26', 100000], ['2027-05-26', 100000]]);
+  assert.equal(A.reconcileCards('2026-12-12'), false);
+  const sansPaiements = reglement('2026-12-12', undefined, 2);
+  sansPaiements.reconcileCards('2026-12-12');
+  assert.equal(legsOf(sansPaiements).length, 2);                                                         // sans échelonnement : seulement 2 mois devant
+});
+
+test('plusieurs fois : modifier « celui-là et les suivants » ne reporte que ce qui a changé', () => {
+  const A = load({ accounts: [{ name: 'carte', cardType: 'deferred', billingCycleDay: 24 }], operations: [] });
+  const ops = A.buildInstallmentOps(op({ account: 'carte', date: '2026-12-12', type: 'debit', label: 'achat', category: 'Divers' }), 100000, 3);
+  const snap = o => ({ date: o.date, label: o.label, amount: o.amount, type: o.type, account: o.account, category: o.category, comment: o.comment, debitDate: o.debitDate });
+  // libellé et catégorie : le dernier garde son arrondi et les dates ne bougent pas
+  let before = snap(ops[1]);
+  Object.assign(ops[1], { label: 'achat corrigé', category: 'Loisirs' });
+  A.propagateInstallment(ops[1], before, A.laterInstallments(ops[1], ops));
+  assert.deepEqual(ops.map(o => [o.label, o.category, o.amount, o.date]), [
+    ['achat', 'Divers', 33333, '2026-12-12'], ['achat corrigé', 'Loisirs', 33333, '2027-01-12'], ['achat corrigé', 'Loisirs', 33334, '2027-02-12']]);
+  // date : les suivants gardent un mois d'écart
+  before = snap(ops[1]);
+  ops[1].date = '2027-01-20';
+  A.propagateInstallment(ops[1], before, A.laterInstallments(ops[1], ops));
+  assert.deepEqual(ops.map(o => o.date), ['2026-12-12', '2027-01-20', '2027-02-20']);
+  // montant et compte
+  before = snap(ops[1]);
+  Object.assign(ops[1], { amount: 40000, account: 'autre' });
+  A.propagateInstallment(ops[1], before, A.laterInstallments(ops[1], ops));
+  assert.deepEqual(ops.map(o => [o.amount, o.account]), [[33333, 'carte'], [40000, 'autre'], [40000, 'autre']]);
+  assert.equal(A.laterInstallments(ops[2], ops).length, 0);
+});
+
+test('plusieurs fois : les données venues de l’extérieur sont nettoyées, les « Fréquents » ne comptent qu’un achat échelonné', () => {
+  const A = load({ accounts: [], operations: [] });
+  const data = { accounts: [], operations: [
+    { id: 'a', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: { id: 'g1', n: 1, total: 3 } },
+    { id: 'b', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: { id: '<img>', n: 1, total: 3 } },
+    { id: 'c', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: { id: 'g1', n: 4, total: 3 } },
+    { id: 'd', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: 'texte' },
+    { id: 'e', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: { id: 'g1', n: '2', total: 3 } },
+    { id: 'f', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, installment: { id: 'g1', n: 1, total: 1 } },
+  ] };
+  A.cleanData(data);
+  assert.deepEqual(data.operations.map(o => o.installment), [{ id: 'g1', n: 1, total: 3 }, undefined, undefined, undefined, undefined, undefined]);
+  const B = load({ accounts: [{ name: 'carte', cardType: 'deferred', billingCycleDay: 24 }], operations: [] });
+  const ops = B.buildInstallmentOps(op({ account: 'carte', date: '2026-11-12', type: 'debit', label: 'achat fréquent' }), 9000, 3);
+  B.getData().operations.push(...ops);
+  B.getData().operations.push(op({ id: 'x', account: 'carte', date: '2026-11-20', type: 'debit', amount: 500, label: 'autre achat' }));
+  assert.equal(B.getQuickSuggestions('debit', 10, '2026-12-12').find(s => s.label === 'achat fréquent') !== undefined, true);
+  assert.equal(B.getQuickSuggestions('debit', 10, '2026-12-12').length, 2);
+});
+
+test('plusieurs fois : la mention « Paiement 2 sur 3 » s’affiche avec le commentaire', () => {
+  const A = load({ accounts: [], operations: [] });
+  const [, second] = A.buildInstallmentOps(op({ account: 'carte', date: '2026-12-12', type: 'debit', label: 'achat', comment: 'cadeau' }), 3000, 3);
+  const html = A.commentHtml(second, 'span');
+  assert.ok(html.includes('💳 Paiement 2 sur 3') && html.includes('📝 cadeau'));
+  assert.equal(A.commentHtml(op({ account: 'carte', date: '2026-12-12' })), '');
 });

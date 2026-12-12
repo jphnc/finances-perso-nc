@@ -385,6 +385,24 @@
         Date de prélèvement
         <input type="date" id="inp-debit"/>
       </label>
+      <label id="inp-inst-wrap" class="hidden">
+        <span>Paiement en plusieurs fois<button type="button" class="info-btn" data-help="plusieurs-fois" aria-label="Aide" aria-haspopup="dialog">i</button></span>
+        <select id="inp-inst">
+          <option value="1">En une fois</option>
+          <option value="2">En 2 fois</option>
+          <option value="3">En 3 fois</option>
+          <option value="4">En 4 fois</option>
+          <option value="5">En 5 fois</option>
+          <option value="6">En 6 fois</option>
+          <option value="7">En 7 fois</option>
+          <option value="8">En 8 fois</option>
+          <option value="9">En 9 fois</option>
+          <option value="10">En 10 fois</option>
+          <option value="11">En 11 fois</option>
+          <option value="12">En 12 fois</option>
+        </select>
+      </label>
+      <p id="inp-inst-hint" class="field-hint" role="status" aria-live="polite"></p>
       <label>
         Commentaire (facultatif)
         <input type="text" id="inp-comment" placeholder="Ex: cadeau d'anniversaire" maxlength="200" autocomplete="off"/>
@@ -711,6 +729,7 @@
   <div class="modal-content form-box">
     <h3>Modifier l'opération</h3>
     <div class="form-grid">
+      <p id="edit-op-inst" class="field-hint span-all"></p>
       <label>Date
         <input type="date" id="edit-op-date"/>
       </label>
@@ -985,6 +1004,7 @@
         <p><b>Gestion des comptes</b> : créer, renommer ou supprimer un compte.</p>
         <p><b>Comptes inclus dans le solde total</b> : décochez un compte pour l'exclure du solde affiché en haut.</p>
         <p><b>Carte à débit différé</b> : configurez le jour d'arrêté (remise à zéro), le jour de prélèvement et le plafond pour une carte bancaire. Vous pouvez aussi la faire régler automatiquement : quelques jours après le jour d'arrêté (vous choisissez combien), le total de la période passe du compte choisi vers la carte.</p>
+      <p><b>Paiement en plusieurs fois</b> : en saisissant une dépense sur une carte à débit différé, choisissez « En 3 fois » (ou plus) : l'application crée un paiement par mois, chacun compté à sa date.</p>
         <p><b>Synchronisation Drive</b> : automatique quand vous êtes connecté. ⬆️ synchronise tout de suite ; ⬇️ remplace les données de cet appareil par celles de Drive (avec confirmation).</p>
         <p><b>Sauvegardes</b> : l'app garde automatiquement 5 copies de secours différentes (prises à l'ouverture et avant un remplacement des données). Téléchargez une sauvegarde ou restaurez depuis un fichier. Une restauration remplace vos données, y compris sur Drive et vos autres appareils ; une copie de secours est faite juste avant.</p>
         <p><b>Mot de passe</b> : protégez l'accès à l'application. Synchronisé via Drive entre tous vos appareils. Il verrouille l'écran ; il ne chiffre pas les données (appareil, Drive, fichiers de sauvegarde) : protégez aussi l'appareil lui-même.</p>
