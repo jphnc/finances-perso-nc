@@ -330,6 +330,13 @@ function cleanData(data) {
     toNumber(o, 'amount');
     toNumber(o, 'billingShift');
     for (const k of ['nextPayment', 'endDate', 'debitDate', 'lastPayment']) dropBadDate(o, k);
+    if (o.remaining !== undefined) {
+      if (o.remaining && typeof o.remaining === 'object' && !Array.isArray(o.remaining)) {
+        for (const [m, v] of Object.entries(o.remaining)) {
+          if (!/^\d{4}-\d{2}$/.test(m) || v === null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0) delete o.remaining[m]; else o.remaining[m] = Number(v);
+        }
+      } else delete o.remaining;
+    }
     if (o.installment !== undefined) {
       const i = o.installment;
       if (i && typeof i === 'object' && /^[\w-]+$/.test(String(i.id)) && Number.isInteger(i.n) && Number.isInteger(i.total) && i.n >= 1 && i.total >= 2 && i.n <= i.total && i.total <= 60) o.installment = { id: String(i.id), n: i.n, total: i.total };
@@ -1459,27 +1466,43 @@ function reconcileCards(todayStr = today()) {
     const auto = card.cardType === 'deferred' && card.billingCycleDay && card.autoSettle;
     if (!auto || !auto.key || !auto.account || !/^\d{4}-\d{2}-\d{2}$/.test(auto.from || '')) continue;
     if (!appData.accounts.some(a => a.name === auto.account)) continue;
-    const placeholders = settlementPlaceholders(card), delay = settleDelay(auto);
-    // l'estimation programmée du mois du règlement est remplacée par le règlement automatique qui existe
-    const replaceEstimates = date => {
+    const placeholders = settlementPlaceholders(card).sort((a, b) => String(a.id).localeCompare(String(b.id))), delay = settleDelay(auto);
+    // Budget : l'échéance programmée vers la carte reste prévue chaque mois, moins ce que les achats de la période en ont déjà
+    // consommé (p.remaining[mois] = reste à prévoir). Période arrêtée : plus rien à prévoir, le règlement porte le total.
+    const setBudget = (month, used, open, ours) => {
+      let pool = used;
       for (const p of placeholders) {
-        if (!(p.exceptions || []).includes(date.slice(0, 7))) { p.exceptions = [...(p.exceptions || []), date.slice(0, 7)]; changed = true; }
+        if (!occursInMonth(p, month)) continue;
+        const amount = Number(p.amount) || 0, take = Math.min(pool, amount), left = open ? amount - take : 0;
+        pool -= take;
+        if (ours && (p.exceptions || []).includes(month)) { p.exceptions = p.exceptions.filter(m => m !== month); changed = true; }   // ancien réglage : mois « remplacé »
+        const has = !!p.remaining && p.remaining[month] !== undefined;
+        if (open && left === amount) {
+          if (has) { p.remaining = { ...p.remaining }; delete p.remaining[month]; if (!Object.keys(p.remaining).length) delete p.remaining; changed = true; }
+        } else if (!has || p.remaining[month] !== left) { p.remaining = { ...p.remaining, [month]: left }; changed = true; }
       }
     };
+    // un mois peut recevoir deux règlements (jour d'arrêté + délai) : le budget du mois se calcule une fois, sur leur somme
+    const usage = {};
+    const note = (month, used, open, ours) => {
+      const u = usage[month] || (usage[month] = { used: 0, open: false, ours: false });
+      u.used += used; u.open = u.open || open; u.ours = u.ours || ours;
+    };
     for (const reset of settlementResets(card, todayStr)) {
-      const end = addDays(reset, -1), date = addDays(reset, delay);
+      const end = addDays(reset, -1), date = addDays(reset, delay), open = todayStr < reset;
       const ids = { d: settleLegId(auto.key, reset, 'd'), c: settleLegId(auto.key, reset, 'c') };
       const legs = { d: appData.operations.find(o => o.id === ids.d), c: appData.operations.find(o => o.id === ids.c) };
-      if (legs.d || legs.c) replaceEstimates((legs.d || legs.c).date);
-      if (todayStr > cardDebitDate(card, end)) continue;                                   // la banque a prélevé : le montant est figé
-      if (appData.deletedIds && (appData.deletedIds[ids.d] || appData.deletedIds[ids.c])) continue;   // supprimé à la main
+      const ours = !!(legs.d || legs.c), month = (ours ? (legs.d || legs.c).date : date).slice(0, 7);
+      if (todayStr > cardDebitDate(card, end)) { note(month, ours ? Number((legs.d || legs.c).amount) || 0 : 0, false, ours); continue; }   // la banque a prélevé : le montant est figé
+      if (appData.deletedIds && (appData.deletedIds[ids.d] || appData.deletedIds[ids.c])) { note(month, 0, open, ours); continue; }   // supprimé à la main
       const touched = leg => !!leg && !(leg.auto && leg.auto.amount === leg.amount && leg.auto.date === leg.date
         && leg.account === (leg === legs.d ? auto.account : card.name));
-      if (touched(legs.d) || touched(legs.c)) continue;                                    // modifié à la main
+      if (touched(legs.d) || touched(legs.c)) { note(month, Number((legs.d || legs.c).amount) || 0, open, ours); continue; }   // modifié à la main
       const total = Math.max(0, calcBillingBalance(card.name, new Date(end + 'T00:00:00')) || 0);
       if (!total) {                       // plus rien à régler : les virements non modifiés disparaissent (sans trace : de nouveaux achats les feront revenir)
         const gone = [legs.d, legs.c].filter(Boolean);
         if (gone.length) { appData.operations = appData.operations.filter(o => !gone.includes(o)); changed = true; }
+        note(month, 0, open, ours);
         continue;
       }
       for (const side of ['d', 'c']) {
@@ -1494,10 +1517,15 @@ function reconcileCards(todayStr = today()) {
           if (legs[side].date !== date) { legs[side].date = date; legs[side].auto.date = date; changed = true; }   // le délai a changé
         }
       }
-      replaceEstimates(date);
+      note(date.slice(0, 7), total, open, ours);
     }
+    for (const [month, u] of Object.entries(usage)) setBudget(month, u.used, u.open, u.ours);
   }
   return changed;
+}
+// L'échéance programmée tombe-t-elle ce mois-là ('AAAA-MM') ? (sans tenir compte des mois remplacés ni du budget déjà consommé)
+function occursInMonth(template, month) {
+  return scheduledOpsInMonth(+month.slice(0, 4), +month.slice(5, 7) - 1, template.account, [{ ...template, exceptions: [], remaining: undefined }]).length > 0;
 }
 // Après un chargement ou une réunion de données : met les règlements à jour et enregistre s'il le faut
 function settleCardsNow() {
@@ -1514,7 +1542,17 @@ function nextSettlement(card, todayStr = today()) {
 }
 function autoSettleHtml(name) {
   const card = appData.accounts.find(a => a.name === name), next = card && nextSettlement(card);
-  return next ? `<div class="kv"><span>Règlement automatique le ${formatDate(next.date)} depuis « ${esc(card.autoSettle.account)} »</span><b class="neg">${fmt(next.amount)}</b></div>` : '';
+  if (!next) return '';
+  return `<div class="kv"><span>Règlement automatique le ${formatDate(next.date)} depuis « ${esc(card.autoSettle.account)} »</span><b class="neg">${fmt(next.amount)}</b></div>` + budgetHtml(card, next.date.slice(0, 7));
+}
+// Budget carte du mois (échéance programmée vers la carte) : ce qu'il en reste à prévoir après les achats de la période
+function budgetHtml(card, month) {
+  const ps = settlementPlaceholders(card).filter(p => occursInMonth(p, month));
+  if (!ps.length) return '';
+  const amountOf = p => Number(p.amount) || 0;
+  const budget = ps.reduce((sum, p) => sum + amountOf(p), 0);
+  const left = ps.reduce((sum, p) => sum + (p.remaining && p.remaining[month] !== undefined ? Math.min(Number(p.remaining[month]) || 0, amountOf(p)) : amountOf(p)), 0);
+  return `<div class="kv"><span>Budget carte prévu (${fmt(budget)}) : reste à prévoir</span><b>${fmt(left)}</b></div>`;
 }
 // Ce qu'il faut remplacer en activant l'option : virements saisis à la main et échéance programmée vers la carte, à partir du premier arrêté
 // Échéances programmées vers la carte (estimations saisies à la main), depuis le compte qui règle
@@ -1536,11 +1574,11 @@ async function activateCardSettlement(card, accountName, delay = 0) {
   const lines = [`Chaque mois, ${delayText(delay)} de « ${esc(card.name)} » (jour ${card.billingCycleDay}), le total de la période (achats moins remboursements) passera automatiquement de « ${esc(accountName)} » vers la carte. Premier règlement : le ${formatDate(plan.firstDate)}. Le montant se met à jour à chaque achat saisi, jusqu’au prélèvement de la banque.`];
   const manual = plan.legs.filter(o => o.type === 'debit');
   if (manual.length) lines.push(`Ces virements saisis à la main sont remplacés (ils seraient comptés deux fois) : ${manual.map(o => formatDate(o.date) + ' ' + fmt(o.amount)).join(', ')}.`);
-  if (plan.placeholders.length) lines.push(`L’échéance programmée « ${esc(plan.placeholders[0].label)} » (${fmt(plan.placeholders[0].amount)}) reste comme estimation des mois lointains ; elle ne compte plus les mois où un règlement automatique existe.`);
+  if (plan.placeholders.length) lines.push(`L’échéance programmée « ${esc(plan.placeholders[0].label)} » (${fmt(plan.placeholders[0].amount)}) reste comme budget de chaque mois : les achats de la période s’en déduisent automatiquement, seul le reste est encore prévu.`);
   lines.push('Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois.');
   if (!(await askConfirm({ title: 'Régler la carte automatiquement ?', lines, okLabel: 'Activer', cancelLabel: 'Annuler' }))) return false;
   const removed = plan.legs.map(o => ({ ...o }));
-  const estimates = settlementPlaceholders(card, accountName).map(o => ({ id: o.id, exceptions: o.exceptions ? [...o.exceptions] : undefined }));
+  const estimates = settlementPlaceholders(card, accountName).map(o => ({ id: o.id, exceptions: o.exceptions ? [...o.exceptions] : undefined, remaining: o.remaining ? { ...o.remaining } : undefined }));
   dropOps(o => !plan.legs.includes(o));
   const key = uid();
   card.autoSettle = { account: accountName, key, from: plan.firstReset, delay };
@@ -1557,7 +1595,10 @@ function undoCardSettlement(cardName, key, removed, estimates) {
   for (const leg of removed) appData.operations.push({ ...leg, id: uid() });          // nouveaux identifiants : la trace de suppression ne les efface pas
   for (const estimate of estimates) {
     const op = appData.operations.find(o => o.id === estimate.id);
-    if (op) { if (estimate.exceptions === undefined) delete op.exceptions; else op.exceptions = estimate.exceptions; }
+    if (op) {
+      if (estimate.exceptions === undefined) delete op.exceptions; else op.exceptions = estimate.exceptions;
+      if (estimate.remaining === undefined) delete op.remaining; else op.remaining = estimate.remaining;
+    }
   }
   saveLocal();
   renderAll();
@@ -1570,7 +1611,10 @@ async function deactivateCardSettlement(card, ask = true) {
   if (ask && !(await askConfirm({ title: 'Arrêter le règlement automatique ?', okLabel: 'Arrêter', cancelLabel: 'Garder',
     lines: [upcoming.length ? `Les règlements à venir sont retirés (${upcoming.filter(o => o.type === 'debit').map(o => formatDate(o.date) + ' ' + fmt(o.amount)).join(', ')}). Pensez à saisir vous-même le virement vers la carte.` : 'Les règlements déjà passés restent comme des virements ordinaires.'] }))) return false;
   const months = upcoming.filter(o => o.type === 'debit').map(o => o.date.slice(0, 7));
-  for (const p of settlementPlaceholders(card)) if (p.exceptions) p.exceptions = p.exceptions.filter(m => !months.includes(m));   // l'estimation compte de nouveau
+  for (const p of settlementPlaceholders(card)) {                                                  // le budget compte de nouveau en entier
+    if (p.exceptions) p.exceptions = p.exceptions.filter(m => !months.includes(m));
+    delete p.remaining;
+  }
   dropOps(o => !upcoming.includes(o));
   for (const o of appData.operations) if (o.auto && o.auto.key === key) delete o.auto;
   delete card.autoSettle;
@@ -3877,6 +3921,7 @@ const HELP_TOPICS = {
         'Il se met à jour à chaque achat saisi (ou collé depuis la banque), jusqu’au prélèvement de la banque ; ensuite il ne bouge plus.',
         'Le virement apparaît dans les deux comptes, comme un virement ordinaire, avec la note « Règlement automatique de la carte ».',
         'Si vous le modifiez ou le supprimez, l’application ne le touche plus pour cette période.',
+        'Si une échéance programmée vers la carte existe (un budget par mois), elle reste prévue : les achats de la période s’en déduisent, seul le reste du budget est encore compté en plus.',
       ],
       example: next ? `Le ${formatDate(next.date)}, ${fmt(next.amount)} passeront de « ${esc(card.autoSettle.account)} » vers « ${esc(card.name)} » (montant à ce jour).` : '',
       tips: ['Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois (l’application vous prévient).'],
@@ -6465,6 +6510,13 @@ function scheduledOpsInMonth(year, month, accountFilter, scheduledList) {
     const exMonth = `${year}-${String(month+1).padStart(2,'0')}`;
     if (op.exceptions && op.exceptions.includes(exMonth)) continue;
 
+    // budget carte : ce que les achats du mois ont déjà consommé de l'échéance (il n'en reste que le reste à prévoir)
+    let amount = op.amount;
+    if (op.remaining && op.remaining[exMonth] !== undefined) {
+      amount = Math.min(Number(op.remaining[exMonth]), op.amount);
+      if (!(amount > 0)) continue;
+    }
+
     const lastDayOfTarget = new Date(year, month + 1, 0).getDate();
     const adjustedDay = Math.min(baseDay, lastDayOfTarget);
     const adjustedDate = `${year}-${String(month+1).padStart(2,'0')}-${String(adjustedDay).padStart(2,'0')}`;
@@ -6477,12 +6529,13 @@ function scheduledOpsInMonth(year, month, accountFilter, scheduledList) {
     if (isVirement) {
       // Côté débit (source)
       if (!accountFilter || op.account === accountFilter) {
-        result.push({ ...op, date: adjustedDate, nextPayment: adjustedDate });
+        result.push({ ...op, amount, date: adjustedDate, nextPayment: adjustedDate });
       }
       // Côté crédit (destination)
       if (!accountFilter || dest === accountFilter) {
         result.push({
           ...op,
+          amount,
           id: op.id + '_credit',
           date: adjustedDate,
           nextPayment: adjustedDate,
@@ -6494,7 +6547,7 @@ function scheduledOpsInMonth(year, month, accountFilter, scheduledList) {
     } else {
       // Opération simple
       if (!accountFilter || op.account === accountFilter) {
-        result.push({ ...op, date: adjustedDate, nextPayment: adjustedDate });
+        result.push({ ...op, amount, date: adjustedDate, nextPayment: adjustedDate });
       }
     }
   }

@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2183,9 +2183,11 @@ test('règlement automatique : à l’activation, virements saisis à la main et
   assert.equal(A.firstSettlementReset(card, '2026-12-25'), '2027-01-24');
   const avantReglement = A.calcBalanceAsOf('courant', '2027-01-31');
   A.reconcileCards('2026-12-12');
-  assert.deepEqual(A.getData().operations.find(o => o.id === 'prog').exceptions.slice(-1), ['2026-12']);   // décembre : le règlement automatique remplace l'estimation
+  const prog = A.getData().operations.find(o => o.id === 'prog');
+  assert.deepEqual(prog.remaining, { '2026-12': 0 });                                     // décembre : les achats (314 000 F) dépassent le budget de 95 000 F, rien à prévoir en plus
+  assert.deepEqual(prog.exceptions, ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);   // les mois remplacés par de vrais paiements ne bougent pas
   assert.equal(A.reconcileCards('2026-12-12'), false);
-  assert.ok(A.calcBalanceAsOf('courant', '2027-01-31') < avantReglement + 345500);        // janvier garde son estimation de 95 000 F
+  assert.ok(A.calcBalanceAsOf('courant', '2027-01-31') < avantReglement + 345500);        // janvier garde son budget de 95 000 F
   const codes = A.checkTransferRisks('courant', 'carte', 345500, '2026-12-27', '2026-12-12').map(w => w.code);
   assert.ok(codes.includes('auto'));
   assert.ok(!A.checkTransferRisks('courant', 'carte', 345500, '2027-03-10', '2026-12-12').map(w => w.code).includes('auto'));
@@ -2261,8 +2263,9 @@ test('règlement automatique avec délai : le virement qui passe le mois suivant
   A.reconcileCards('2026-12-12');
   const [, d] = legsOf(A);
   assert.deepEqual([d.date, d.amount], ['2027-01-02', 214000]);                          // 28/12 + 5 jours = 2 janvier
-  const exceptions = A.getData().operations.find(o => o.id === 'prog').exceptions;
-  assert.ok(exceptions.includes('2027-01') && !exceptions.includes('2026-12'));
+  const progApres = A.getData().operations.find(o => o.id === 'prog');
+  assert.deepEqual(progApres.remaining, { '2027-01': 0 });                                // 214 000 F d'achats > budget 95 000 F : rien à prévoir en plus, au mois du virement
+  assert.ok(!progApres.exceptions.includes('2027-01'));
 });
 
 // ── Paiement en plusieurs fois ──
@@ -2388,4 +2391,100 @@ test('plusieurs fois : la mention « Paiement 2 sur 3 » s’affiche avec le com
   const html = A.commentHtml(second, 'span');
   assert.ok(html.includes('💳 Paiement 2 sur 3') && html.includes('📝 cadeau'));
   assert.equal(A.commentHtml(op({ account: 'carte', date: '2026-12-12' })), '');
+});
+
+// ── Budget carte : l'échéance programmée vers la carte reste prévue, moins ce que les achats de la période en ont consommé ──
+const avecBudget = (today, delay = 0, budget = 100000, achats = []) => {
+  const prog = op({ id: 'budget', opType: 'Programmee', account: 'courant', date: '2026-07-27', nextPayment: '2026-07-27', type: 'debit', amount: budget, label: '[carte]', virementDest: 'carte', detail: 'mensuelle', exceptions: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'] });
+  const A = reglement(today, d => { d.operations = d.operations.filter(o => !['a1', 'a2', 'r1', 'av'].includes(o.id)); d.operations.push(prog, ...achats); }, delay);
+  return A;
+};
+const achat = (id, date, amount, type = 'debit') => op({ id, account: 'carte', date, type, amount, label: 'achat ' + id });
+const prevu = (A, month, id = 'budget') => A.scheduledOpsInMonth(+month.slice(0, 4), +month.slice(5, 7) - 1, 'courant', [A.getData().operations.find(o => o.id === id)]).reduce((s, o) => s + o.amount, 0);
+
+test('budget carte : les achats de la période se déduisent du budget du mois, il n’en reste que le reste', () => {
+  const A = avecBudget('2026-12-12', 2, 100000, [achat('x1', '2026-12-05', 40000)]);
+  A.reconcileCards('2026-12-12');
+  const prog = A.getData().operations.find(o => o.id === 'budget');
+  assert.deepEqual(prog.remaining, { '2026-12': 60000 });
+  assert.equal(prevu(A, '2026-12'), 60000);                                                // reste du budget, prévu à la date de l'échéance
+  assert.equal(legsOf(A).find(o => o.type === 'debit').amount, 40000);                     // le règlement porte les achats réels
+  assert.equal(prevu(A, '2026-12') + legsOf(A).find(o => o.type === 'debit').amount, 100000);   // au total, le budget du mois, ni plus ni moins
+  assert.equal(prevu(A, '2027-01'), 100000);                                               // mois sans achat : budget entier
+  assert.equal(prevu(A, '2026-11'), 0);                                                    // mois déjà remplacés par de vrais paiements : inchangés
+  A.getData().operations.push(achat('x2', '2026-12-10', 30000), achat('x3', '2026-12-11', 5000, 'credit'));
+  A.reconcileCards('2026-12-12');
+  assert.equal(prog.remaining['2026-12'], 35000);                                          // 100 000 − (40 000 + 30 000 − 5 000)
+  assert.equal(A.reconcileCards('2026-12-12'), false);
+  assert.match(A.budgetHtml(A.getData().accounts[1], '2026-12'), /Budget carte prévu \(100.000 F\) : reste à prévoir<\/span><b>35.000 F</);
+  assert.match(A.autoSettleHtml('carte'), /Règlement automatique le 26\/12\/2026.*Budget carte prévu/);
+});
+
+test('budget carte : achats au-dessus du budget → plus rien à prévoir en plus ; période arrêtée → seul le règlement compte', () => {
+  const A = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 150000)]);
+  A.reconcileCards('2026-12-12');
+  assert.equal(prevu(A, '2026-12'), 0);
+  assert.equal(legsOf(A).find(o => o.type === 'debit').amount, 150000);
+  const B = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
+  B.reconcileCards('2026-12-12');
+  assert.equal(prevu(B, '2026-12'), 60000);
+  const bProg = B.getData().operations.find(o => o.id === 'budget');
+  B.reconcileCards('2026-12-24');                                                          // le jour d'arrêté : la période est arrêtée, plus d'achats à venir dedans
+  assert.equal(prevu(B, '2026-12'), 0);
+  assert.equal(bProg.remaining['2026-12'], 0);
+  assert.equal(prevu(B, '2027-01'), 100000);
+});
+
+test('budget carte : règlement supprimé à la main → le budget compte en entier ; corrigé à la main → déduit de ce montant', () => {
+  const A = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
+  A.reconcileCards('2026-12-12');
+  A.dropOps(o => !o.auto);                                                                 // supprimé à la main (avec trace)
+  A.reconcileCards('2026-12-12');
+  assert.equal(prevu(A, '2026-12'), 100000);
+  const B = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
+  B.reconcileCards('2026-12-12');
+  legsOf(B).forEach(o => { o.amount = 70000; });                                           // montant corrigé à la main
+  B.reconcileCards('2026-12-12');
+  assert.equal(prevu(B, '2026-12'), 30000);
+});
+
+test('budget carte : sans achat, le budget compte en entier ; l’ancien réglage « mois remplacé » est repris', () => {
+  const A = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
+  const prog = A.getData().operations.find(o => o.id === 'budget');
+  A.reconcileCards('2026-12-12');
+  A.getData().operations = A.getData().operations.filter(o => o.id !== 'x1');              // plus d'achat : les virements disparaissent
+  A.reconcileCards('2026-12-12');
+  assert.equal(legsOf(A).length, 0);
+  assert.equal(prog.remaining, undefined);
+  assert.equal(prevu(A, '2026-12'), 100000);
+  // données de la v137 : le mois du règlement avait été mis dans « exceptions » par l'application
+  const B = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
+  B.reconcileCards('2026-12-12');
+  const bProg = B.getData().operations.find(o => o.id === 'budget');
+  bProg.remaining = undefined; delete bProg.remaining;
+  bProg.exceptions.push('2026-12');
+  assert.equal(prevu(B, '2026-12'), 0);
+  B.reconcileCards('2026-12-12');
+  assert.ok(!bProg.exceptions.includes('2026-12'));
+  assert.equal(prevu(B, '2026-12'), 60000);
+});
+
+test('budget carte : plusieurs budgets vers la carte, l’arrêt du règlement, les données extérieures et le calcul des soldes', () => {
+  const A = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 130000)]);
+  A.getData().operations.push(op({ id: 'budget2', opType: 'Programmee', account: 'courant', date: '2026-07-27', nextPayment: '2026-07-27', type: 'debit', amount: 50000, label: '[carte]', virementDest: 'carte', detail: 'mensuelle', exceptions: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'] }));
+  A.reconcileCards('2026-12-12');
+  assert.equal(prevu(A, '2026-12', 'budget') + prevu(A, '2026-12', 'budget2'), 20000);     // 150 000 de budget − 130 000 d'achats
+  assert.match(A.budgetHtml(A.getData().accounts[1], '2026-12'), /Budget carte prévu \(150.000 F\)/);
+  // solde du courant à fin décembre : règlement (130 000) + reste du budget (20 000) = 150 000
+  const base = avecBudget('2026-12-12', 0, 100000, []);
+  assert.equal(A.calcBalanceAsOf('courant', '2026-12-31') - A.calcBalanceAsOf('courant', '2026-11-30'),
+    -150000 + (base.calcBalanceAsOf('courant', '2026-12-31') - base.calcBalanceAsOf('courant', '2026-11-30')) + 100000);
+  // arrêt du règlement : le budget compte de nouveau en entier
+  A.getData().accounts[1].autoSettle.delay = 0;
+  const data = { accounts: [], operations: [
+    { id: 'p1', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, remaining: { '2026-12': '25000', 'mauvais': 5, '2027-01': -3, '2027-02': 'x', '2027-03': null } },
+    { id: 'p2', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, remaining: [1, 2] },
+    { id: 'p3', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, remaining: 'texte' }] };
+  A.cleanData(data);
+  assert.deepEqual(data.operations.map(o => o.remaining), [{ '2026-12': 25000 }, undefined, undefined]);
 });
