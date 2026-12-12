@@ -4566,6 +4566,7 @@ document.addEventListener('keydown', (e) => {
   if (!document.getElementById('modal-confirm').classList.contains('hidden')) resolveConfirm(false);
   else if (!document.getElementById('modal-budget').classList.contains('hidden')) closeBudgetDialog();
   else if (!document.getElementById('modal-info').classList.contains('hidden')) closeHelp();
+  else if (!document.getElementById('modal-sim').classList.contains('hidden')) closeSimulation();
   else if (!document.getElementById('modal-catedit').classList.contains('hidden')) closeCatDialog();
   else if (!document.getElementById('modal-cats').classList.contains('hidden')) closeCatManager();
   else if (!document.getElementById('modal-categorize').classList.contains('hidden')) closeCategorize();
@@ -5923,6 +5924,15 @@ const TIPS = {
     'btn-scope-one': "Le changement vaut pour cette échéance seulement.",
     'btn-scope-cancel': "Fermer sans rien changer.",
     'btn-help-close': "Fermer l'aide.",
+    'btn-simulate': "Essayer un budget : changer des montants et voir ce qu'il resterait chaque mois, sans toucher à vos comptes.",
+    'sim-close': "Fermer le simulateur.",
+    'sim-count': "Choisir sur combien de mois passés calculer les montants de départ.",
+    'sim-new-label': "Nom de la dépense ou du revenu à essayer (ex. Crédit voiture).",
+    'sim-new-type': "Dépense ou revenu.",
+    'sim-new-amount': "Montant par mois, en F CFP.",
+    'sim-add': "Ajouter cette ligne à la simulation.",
+    'sim-reset': "Revenir aux moyennes et retirer les lignes ajoutées.",
+    'sim-ok': "Fermer le simulateur : vos essais sont gardés.",
     'help-search': "Taper un mot (virement, carte, mot de passe…) pour trouver la bonne rubrique de l'aide.",
     'btn-connect-now': "Ouvrir la fenêtre de connexion Google.",
     'btn-connect-skip': "Continuer sans connexion : tout reste sur cet appareil.",
@@ -6011,6 +6021,8 @@ const TIPS = {
     ['.moved-op', "Modifier cet achat (sa date de prélèvement, par exemple)."],
     ['#quick-suggest .chip', "Refaire cette opération habituelle : libellé, catégorie et montant sont déjà remplis."],
     ['.info-btn', "Explication de ce chiffre ou de ce réglage, avec vos propres montants."],
+    ['#sim-lines input', "Changer ce montant mensuel pour voir l'effet sur le reste et les soldes."],
+    ['#sim-lines .sim-del', "Retirer cette ligne de la simulation."],
     ['.help-toggle', "Ouvrir ou fermer cette rubrique."],
     ['.howto-go', "Fermer l'aide et aller directement à l'écran concerné."],
     ['summary', "Ouvrir ou fermer cette partie."],
@@ -6116,12 +6128,129 @@ const HOWTO_GO = {
   card: () => { showTab('settings'); openSettingsPart('cfg-card-account'); },
   search: () => { showTab('operations'); document.getElementById('filter-search').focus({ preventScroll: true }); },
   safety: () => { showTab('settings'); openSettingsPart('btn-backup-download'); },
+  simulate: () => { showTab('dashboard'); showDashTab('analyses'); openSimulation(); },
 };
 document.addEventListener('click', (e) => {
   const go = e.target.closest && e.target.closest('.howto-go');
   if (!go || !HOWTO_GO[go.dataset.go]) return;
   document.getElementById('modal-help').classList.add('hidden');
   HOWTO_GO[go.dataset.go]();
+});
+
+// ── SIMULATEUR DE BUDGET ─────────────────────────────────────────────────────
+// Départ : moyenne des derniers mois terminés (qui contiennent des opérations) sur les comptes des statistiques. L'utilisateur
+// change les montants ou ajoute des lignes ; rien n'est enregistré dans les comptes, seuls ses essais sont retenus sur l'appareil.
+function simulationBase(scope, count, todayStr = today()) {
+  const year = +todayStr.slice(0, 4), month = +todayStr.slice(5, 7) - 1;
+  let used = 0, income = 0;
+  const totals = {};
+  for (let i = 1; i <= count; i++) {
+    const d = new Date(year, month - i, 1);
+    const f = calcFlowSummary(scope, ...statsRange(d.getFullYear(), d.getMonth()));
+    if (!f.income && !f.expense) continue;
+    used++;
+    income += f.income;
+    for (const [cat, v] of Object.entries(f.byCategory)) totals[cat] = (totals[cat] || 0) + v;
+  }
+  const average = v => (used ? Math.round(v / used) : 0);
+  const categories = Object.entries(totals).map(([cat, v]) => [cat, average(v)]).filter(c => c[1] > 0).sort((a, b) => b[1] - a[1]);
+  return { months: used, income: average(income), categories };
+}
+// Lignes de la simulation : revenus moyens, une ligne par catégorie de dépenses, puis les lignes ajoutées
+function simulationLines(base, state) {
+  const changed = (state && state.changed) || {};
+  const line = (key, label, type, start) => ({ key, label, type, start, amount: changed[key] !== undefined ? changed[key] : start });
+  return [line('in', 'Revenus', 'credit', base.income),
+    ...base.categories.map(([cat, v]) => line('c:' + cat, cat.trim(), 'debit', v)),
+    ...((state && state.extra) || []).map(x => ({ key: x.id, label: x.label, type: x.type, start: null, amount: x.amount }))];
+}
+function simulationResult(lines, startBalance, horizons = [1, 3, 6, 12]) {
+  const sum = type => lines.filter(l => l.type === type).reduce((s, l) => s + l.amount, 0);
+  const income = sum('credit'), expense = sum('debit'), net = income - expense;
+  return { income, expense, net, at: horizons.map(n => ({ months: n, balance: startBalance + n * net })) };
+}
+// Essais retenus sur l'appareil, remis en forme (rien d'inattendu ne passe)
+function cleanSimulation(raw) {
+  const amount = v => Number.isFinite(v) && v >= 0;
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const changed = {};
+  for (const [k, v] of Object.entries(s.changed || {})) if (amount(v)) changed[k] = v;
+  const extra = (Array.isArray(s.extra) ? s.extra : []).filter(x => x && typeof x.label === 'string' && amount(x.amount) && /^x[\w-]+$/.test(x.id))
+    .map(x => ({ id: x.id, label: x.label.slice(0, 60), type: x.type === 'credit' ? 'credit' : 'debit', amount: x.amount }));
+  return { count: [3, 6, 12].includes(s.count) ? s.count : 3, changed, extra };
+}
+let _sim = null, _simBase = null;
+function readSimulationAmount(text) {
+  return Math.min(1e12, +String(text).replace(/\D/g, '') || 0);
+}
+function saveSimulation() {
+  try { localStorage.setItem('finances_simulation', JSON.stringify(_sim)); } catch { /* ignoré */ }
+}
+function renderSimulationResult() {
+  const scope = statsScope();
+  const start = calcScopeBalanceAsOf(scope, today());
+  const r = simulationResult(simulationLines(_simBase, _sim), start);
+  const cls = v => (v < 0 ? 'neg' : 'pos');
+  document.getElementById('sim-result').innerHTML =
+    '<div class="sim-total"><span>Revenus / mois<b class="pos pv">' + fmt(r.income) + '</b></span><span>Dépenses / mois<b class="neg pv">' + fmt(r.expense)
+    + '</b></span><span>Reste / mois<b class="' + cls(r.net) + ' pv">' + signedFmt(r.net) + '</b></span></div>'
+    + '<div class="sim-future"><div>Solde aujourd’hui : <b class="pv">' + fmt(start) + '</b></div>'
+    + r.at.map(a => '<div>Dans ' + a.months + ' mois : <b class="' + cls(a.balance) + ' pv">' + fmt(a.balance) + '</b></div>').join('') + '</div>';
+}
+function renderSimulation() {
+  const scope = statsScope(), names = getScopeNames(scope);
+  _simBase = simulationBase(scope, _sim.count);
+  document.getElementById('sim-count').value = String(_sim.count);
+  document.getElementById('sim-info').textContent = (_simBase.months
+    ? 'Moyenne de ' + _simBase.months + ' mois terminé' + (_simBase.months > 1 ? 's' : '') : 'Aucun mois terminé avec des opérations')
+    + ' · comptes : ' + (names.join(', ') || 'aucun') + ' (ceux cochés dans les statistiques).';
+  document.getElementById('sim-lines').innerHTML = simulationLines(_simBase, _sim).map(l =>
+    '<div class="sim-line ' + l.type + '"><span>' + (l.type === 'credit' ? '➕ ' : '➖ ') + esc(l.label)
+    + (l.start === null ? ' <small>(ajoutée)</small>' : l.amount !== l.start ? ' <small>(moyenne : ' + fmt(l.start) + ')</small>' : '') + '</span>'
+    + '<input type="text" inputmode="numeric" value="' + l.amount + '" data-key="' + esc(l.key) + '" aria-label="' + esc(l.label) + ' par mois"/>'
+    + (l.start === null ? '<button type="button" class="sim-del" data-del="' + esc(l.key) + '" aria-label="Retirer la ligne">🗑</button>' : '<span></span>') + '</div>').join('');
+  renderSimulationResult();
+}
+function openSimulation() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem('finances_simulation')); } catch { /* ignoré */ }
+  _sim = cleanSimulation(raw);
+  renderSimulation();
+  document.getElementById('modal-sim').classList.remove('hidden');
+}
+function closeSimulation() {
+  document.getElementById('modal-sim').classList.add('hidden');
+}
+document.getElementById('btn-simulate').addEventListener('click', openSimulation);
+document.getElementById('sim-close').addEventListener('click', closeSimulation);
+document.getElementById('sim-ok').addEventListener('click', closeSimulation);
+document.getElementById('sim-count').addEventListener('change', (e) => { _sim.count = +e.target.value; saveSimulation(); renderSimulation(); });
+document.getElementById('sim-reset').addEventListener('click', () => { _sim = cleanSimulation({ count: _sim.count }); saveSimulation(); renderSimulation(); });
+// pendant la frappe seuls les résultats changent (le champ garde le curseur)
+document.getElementById('sim-lines').addEventListener('input', (e) => {
+  const key = e.target.dataset.key;
+  if (!key) return;
+  const value = readSimulationAmount(e.target.value), own = _sim.extra.find(x => x.id === key);
+  if (own) own.amount = value; else _sim.changed[key] = value;
+  saveSimulation();
+  renderSimulationResult();
+});
+document.getElementById('sim-lines').addEventListener('change', renderSimulation);
+document.getElementById('sim-lines').addEventListener('click', (e) => {
+  const del = e.target.closest && e.target.closest('[data-del]');
+  if (!del) return;
+  _sim.extra = _sim.extra.filter(x => x.id !== del.dataset.del);
+  saveSimulation();
+  renderSimulation();
+});
+document.getElementById('sim-add').addEventListener('click', () => {
+  const label = document.getElementById('sim-new-label').value.trim(), amount = readSimulationAmount(document.getElementById('sim-new-amount').value);
+  if (!label || !amount) { toast('⚠️ Donnez un nom et un montant à la ligne'); return; }
+  _sim.extra.push({ id: 'x' + uid(), label: label.slice(0, 60), type: document.getElementById('sim-new-type').value, amount });
+  document.getElementById('sim-new-label').value = '';
+  document.getElementById('sim-new-amount').value = '';
+  saveSimulation();
+  renderSimulation();
 });
 
 // ── EXPORT CSV ──────────────────────────────────────────────────────────────
@@ -6414,7 +6543,7 @@ async function writeBackupToDir() {
 // ── RÉINITIALISATION ─────────────────────────────────────────────────────────
 // Tout ce qui contient des données ou des noms de comptes ; les réglages d'apparence restent
 const DATA_KEYS = ['finances_data', 'finances_backups', 'finances_pwd', 'finances_driverev', 'finances_basesync', 'finances_pending', 'finances_lastdrive',
-  'finances_bank_cards', 'finances_last_account', 'finances_cat_skip', 'finances_proj_accounts', 'finances_stats_accounts', 'lastImportUndo', 'lastImportIds', 'userEmail', 'gToken', 'gTokenExp'];
+  'finances_bank_cards', 'finances_last_account', 'finances_cat_skip', 'finances_proj_accounts', 'finances_stats_accounts', 'finances_simulation', 'lastImportUndo', 'lastImportIds', 'userEmail', 'gToken', 'gTokenExp'];
 function eraseDeviceData() {
   for (const key of DATA_KEYS) localStorage.removeItem(key);
   damagedData = null;

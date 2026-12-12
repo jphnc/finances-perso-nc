@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'comingFlows', 'helpTerms', 'helpMatches', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'comingFlows', 'helpTerms', 'helpMatches', 'simulationBase', 'simulationLines', 'simulationResult', 'cleanSimulation', 'readSimulationAmount', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2758,4 +2758,31 @@ test('recherche dans l’aide : sans accents ni pluriels, les petits mots d’un
   // les mots les plus courants trouvent au moins une rubrique de l'aide
   const help = htmlPage.slice(htmlPage.indexOf('id="modal-help"'), htmlPage.indexOf('id="modal-connect"')).replace(/<[^>]+>/g, ' ');
   for (const q of ['compte', 'virement', 'carte', 'budget', 'mot de passe', 'sauvegarde', 'programmée', 'imprimer']) assert.ok(A.helpMatches(help, A.helpTerms(q)), q);
+});
+
+test('simulateur de budget : moyennes des mois terminés, montants changés, lignes ajoutées, soldes à venir', () => {
+  const d = { accounts: [{ name: 'a' }], operations: [] };
+  let n = 0;
+  const add = (date, type, amount, category) => d.operations.push(op({ id: String(++n), account: 'a', date, type, amount, label: 'l' + n, category }));
+  add('2026-10-05', 'credit', 300000, 'Revenus'); add('2026-10-06', 'debit', 90000, 'Alimentation');
+  add('2026-11-05', 'credit', 300000, 'Revenus'); add('2026-11-06', 'debit', 60000, 'Alimentation'); add('2026-11-07', 'debit', 30000, 'Transport');
+  add('2026-12-02', 'debit', 999999, 'Alimentation');                                        // mois en cours : pas dans la moyenne
+  const A = loadAt(d, '2026-12-13T10:00:00');
+  const base = A.simulationBase('', 3, '2026-12-13');
+  assert.deepEqual(base, { months: 2, income: 300000, categories: [['Alimentation', 75000], ['Transport', 15000]] });   // septembre vide : ignoré
+  const lines = A.simulationLines(base, { changed: { 'c:Alimentation': 50000 }, extra: [{ id: 'x1', label: 'Crédit', type: 'debit', amount: 40000 }] });
+  assert.deepEqual(lines.map(l => [l.label, l.type, l.amount]), [['Revenus', 'credit', 300000], ['Alimentation', 'debit', 50000], ['Transport', 'debit', 15000], ['Crédit', 'debit', 40000]]);
+  const r = A.simulationResult(lines, 100000);
+  assert.deepEqual([r.income, r.expense, r.net], [300000, 105000, 195000]);
+  assert.deepEqual(r.at.map(a => a.balance), [295000, 685000, 1270000, 2440000]);
+  assert.equal(d.operations.length, 6);                                                      // rien n'est écrit dans les comptes
+  assert.deepEqual(A.simulationBase('', 3, '2026-10-01'), { months: 0, income: 0, categories: [] });
+});
+
+test('simulateur de budget : les essais retenus sont remis en forme, les montants lus comme des nombres', () => {
+  const A = load({ accounts: [], operations: [] });
+  assert.deepEqual(A.cleanSimulation(null), { count: 3, changed: {}, extra: [] });
+  const s = A.cleanSimulation({ count: 12, changed: { in: 5, bad: -1, texte: 'x' }, extra: [{ id: 'x1', label: 'a', type: 'z', amount: 2 }, { id: '"><', label: 'b', amount: 1 }, null] });
+  assert.deepEqual(s, { count: 12, changed: { in: 5 }, extra: [{ id: 'x1', label: 'a', type: 'debit', amount: 2 }] });
+  assert.deepEqual(['45 000', '', 'abc', '-5'].map(A.readSimulationAmount), [45000, 0, 0, 5]);
 });

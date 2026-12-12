@@ -209,6 +209,7 @@
         </div>
         <div id="stat-categories" style="background:var(--card);border-radius:12px;padding:16px;box-shadow:var(--shadow)"></div>
         <div id="stat-extra"></div>
+        <button type="button" id="btn-simulate" class="btn-primary sim-open">🧮 Simuler un budget</button>
       </div>
     </section>
 
@@ -930,6 +931,38 @@
   </div>
 </div>
 
+<!-- Simulateur de budget -->
+<div id="modal-sim" class="modal sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sim-title">
+  <div class="modal-content info-sheet">
+    <div class="info-head">
+      <h3 id="sim-title">🧮 Simuler un budget</h3>
+      <button type="button" id="sim-close" class="info-x" aria-label="Fermer">✕</button>
+    </div>
+    <p class="field-hint">C'est un essai : rien n'est modifié dans vos comptes.</p>
+    <label>Montants de départ
+      <select id="sim-count">
+        <option value="3">Moyenne des 3 derniers mois</option>
+        <option value="6">Moyenne des 6 derniers mois</option>
+        <option value="12">Moyenne des 12 derniers mois</option>
+      </select>
+    </label>
+    <p id="sim-info" class="field-hint"></p>
+    <div id="sim-result" aria-live="polite"></div>
+    <div id="sim-lines"></div>
+    <p class="cfg-sub">Ajouter une dépense ou un revenu à essayer</p>
+    <div class="sim-new">
+      <input type="text" id="sim-new-label" placeholder="Ex: Crédit voiture" maxlength="60" aria-label="Nom de la ligne" autocomplete="off"/>
+      <select id="sim-new-type" aria-label="Dépense ou revenu"><option value="debit">Dépense</option><option value="credit">Revenu</option></select>
+      <input type="text" id="sim-new-amount" placeholder="Montant / mois" inputmode="numeric" aria-label="Montant par mois" autocomplete="off"/>
+      <button type="button" id="sim-add" class="btn-secondary">＋ Ajouter</button>
+    </div>
+    <div class="modal-buttons">
+      <button type="button" id="sim-ok" class="btn-primary">Fermer</button>
+      <button type="button" id="sim-reset" class="btn-secondary">Revenir aux moyennes</button>
+    </div>
+  </div>
+</div>
+
 <!-- Aide -->
 <div id="modal-help" class="modal hidden">
   <div class="modal-content">
@@ -1068,6 +1101,21 @@
           <li><b>Mot de passe</b> : dans Paramètres › 🔒 Sécurité. Il verrouille l'écran mais ne chiffre pas les données : protégez aussi votre appareil.</li>
         </ol>
         <button type="button" class="btn-secondary howto-go" data-go="safety">Aller aux sauvegardes</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Simuler un budget
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Dans <b>Comptes › Analyses</b>, sous les statistiques, touchez <b>🧮 Simuler un budget</b>.</li>
+          <li>Les montants de départ sont la moyenne des derniers mois terminés, sur les comptes cochés dans les statistiques.</li>
+          <li>Changez un montant, ou ajoutez une dépense ou un revenu : le reste par mois et les soldes à venir se recalculent.</li>
+          <li>Rien n'est modifié dans vos comptes. <b>Revenir aux moyennes</b> efface vos essais.</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="simulate">Aller simuler un budget</button>
       </div>
     </div>
 
