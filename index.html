@@ -257,6 +257,7 @@
       <div style="text-align:center">
         <div id="ops-month-label" style="font-weight:700;color:var(--primary);font-size:0.95rem"></div>
         <div id="ops-month-balance" style="font-size:0.8rem;color:var(--muted);margin-top:2px"></div>
+        <div id="ops-budget" class="ops-budget"></div>
       </div>
       <button id="btn-ops-month-next" class="icon-btn nav-arrow" aria-label="Mois suivant">▶</button>
     </div>
@@ -776,6 +777,22 @@
       <button id="edit-op-confirm" class="btn-primary">✅ Enregistrer</button>
       <button id="edit-op-delete" class="btn-secondary" style="color:var(--danger);border-color:var(--danger)">🗑 Supprimer</button>
       <button id="edit-op-cancel" class="btn-secondary">Annuler</button>
+    </div>
+  </div>
+</div>
+
+<!-- Budget carte d'un mois -->
+<div id="modal-budget" class="modal hidden">
+  <div class="modal-content form-box">
+    <h3 id="budget-title">Budget carte du mois</h3>
+    <p id="budget-info" class="field-hint"></p>
+    <label>Budget prévu pour ce mois (F CFP)
+      <input type="number" id="budget-amount" min="1" inputmode="numeric"/>
+    </label>
+    <p class="field-hint">Les autres mois ne changent pas. Les achats de la période s'en déduisent.</p>
+    <div class="modal-buttons">
+      <button type="button" id="budget-save" class="btn-primary">✅ Enregistrer</button>
+      <button type="button" id="budget-cancel" class="btn-secondary">Annuler</button>
     </div>
   </div>
 </div>

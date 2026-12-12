@@ -1262,6 +1262,7 @@ const ACTIONS = {
   pass: el => passerScheduled(el.dataset.id),
   'sched-edit': el => editScheduled(el.dataset.id),
   'sched-delete': el => deleteScheduled(el.dataset.id),
+  'budget-edit': el => editMonthBudget(el.dataset.card, el.dataset.month),
 };
 // le bouton le plus proche du toucher agit seul (pointer une opération n'ouvre pas la ligne qui l'entoure)
 document.addEventListener('click', (e) => {
@@ -1547,14 +1548,39 @@ function autoSettleHtml(name) {
   if (!next) return '';
   return `<div class="kv"><span>Règlement automatique le ${formatDate(next.date)} depuis « ${esc(card.autoSettle.account)} »</span><b class="neg">${fmt(next.amount)}</b></div>` + budgetHtml(card, next.date.slice(0, 7));
 }
-// Budget carte du mois (échéance programmée vers la carte) : ce qu'il en reste à prévoir après les achats de la période
-function budgetHtml(card, month) {
-  const ps = settlementPlaceholders(card).filter(p => occursInMonth(p, month));
-  if (!ps.length) return '';
+// Budget carte d'un mois ('AAAA-MM') : budget prévu (échéance programmée vers la carte), ce que les achats de la période en ont
+// déjà consommé (règlements automatiques du mois) et ce qu'il reste à prévoir
+function cardBudgetOfMonth(card, month) {
+  if (!card || !card.autoSettle) return null;
+  const templates = settlementPlaceholders(card).filter(p => occursInMonth(p, month));
+  if (!templates.length) return null;
   const amountOf = p => Number(p.amount) || 0;
-  const budget = ps.reduce((sum, p) => sum + amountOf(p), 0);
-  const left = ps.reduce((sum, p) => sum + (p.remaining && p.remaining[month] !== undefined ? Math.min(Number(p.remaining[month]) || 0, amountOf(p)) : amountOf(p)), 0);
-  return `<div class="kv"><span>Budget carte prévu (${fmt(budget)}) : reste à prévoir</span><b>${fmt(left)}</b></div>`;
+  const budget = templates.reduce((sum, p) => sum + amountOf(p), 0);
+  const left = templates.reduce((sum, p) => sum + (p.remaining && p.remaining[month] !== undefined ? Math.min(Number(p.remaining[month]) || 0, amountOf(p)) : amountOf(p)), 0);
+  const used = appData.operations.filter(o => o.auto && o.auto.key === card.autoSettle.key && o.type === 'debit' && String(o.date).slice(0, 7) === month)
+    .reduce((sum, o) => sum + o.amount, 0);
+  return { budget, used, left, templates };
+}
+function budgetHtml(card, month) {
+  const info = cardBudgetOfMonth(card, month);
+  if (!info) return '';
+  return `<div class="kv"><span>Budget carte prévu (${fmt(info.budget)}) : reste à prévoir <button type="button" class="link-btn" data-action="budget-edit" data-card="${esc(card.name)}" data-month="${esc(month)}">✏️ Changer</button></span><b>${fmt(info.left)}</b></div>`;
+}
+// Ligne du budget sous le titre d'un mois de la liste des opérations (compte de la carte ou compte qui la règle)
+function budgetMonthHtml(accountName, year, month) {
+  const key = year + '-' + String(month + 1).padStart(2, '0');
+  const card = (appData.accounts || []).find(c => c.cardType === 'deferred' && c.autoSettle && (c.name === accountName || c.autoSettle.account === accountName));
+  const info = card && cardBudgetOfMonth(card, key);
+  if (!info) return '';
+  return `Budget carte : ${fmt(info.budget)} prévu · ${fmt(info.used)} réglé par les achats · reste à prévoir ${fmt(info.left)} <button type="button" class="link-btn" data-action="budget-edit" data-card="${esc(card.name)}" data-month="${esc(key)}">✏️ Changer ce mois</button>`;
+}
+// Change le budget d'un seul mois : l'échéance est coupée en trois (avant, ce mois-là, après) ; renvoie le morceau du mois
+function setMonthBudget(template, month, amount) {
+  const baseDate = template.nextPayment || template.date;
+  const gap = (+month.slice(0, 4) - +baseDate.slice(0, 4)) * 12 + (+month.slice(5, 7) - +baseDate.slice(5, 7));
+  const target = isolateMonth(template, addMonthsClamped(baseDate, Math.max(0, gap)));
+  target.amount = amount;
+  return target;
 }
 // Ce qu'il faut remplacer en activant l'option : virements saisis à la main et échéance programmée vers la carte, à partir du premier arrêté
 // Échéances programmées vers la carte (estimations saisies à la main), depuis le compte qui règle
@@ -1606,6 +1632,38 @@ function undoCardSettlement(cardName, key, removed, estimates) {
   renderAll();
   toast('↩️ Annulé');
 }
+// Fenêtre « Budget carte de ce mois » : un seul mois change, les autres gardent leur montant
+let _budgetEdit = null;
+function editMonthBudget(cardName, month) {
+  const card = appData.accounts.find(a => a.name === cardName), info = card && cardBudgetOfMonth(card, month);
+  if (!info) { toast('Aucun budget programmé vers cette carte ce mois-là'); return; }
+  if (info.templates.length > 1) { toast('Plusieurs budgets vers cette carte : modifiez-les dans Programmées', 6000); return; }
+  _budgetEdit = { month, id: info.templates[0].id };
+  document.getElementById('budget-title').textContent = 'Budget carte · ' + monthTitle(+month.slice(0, 4), +month.slice(5, 7) - 1);
+  document.getElementById('budget-info').textContent = `Prévu : ${fmt(info.budget)} · réglé par les achats : ${fmt(info.used)} · reste à prévoir : ${fmt(info.left)}`;
+  document.getElementById('budget-amount').value = info.budget;
+  document.getElementById('modal-budget').classList.remove('hidden');
+  document.getElementById('budget-amount').focus({ preventScroll: true });
+}
+function closeBudgetDialog() {
+  document.getElementById('modal-budget').classList.add('hidden');
+  _budgetEdit = null;
+}
+document.getElementById('budget-cancel').addEventListener('click', closeBudgetDialog);
+document.getElementById('budget-save').addEventListener('click', () => {
+  if (!_budgetEdit) return;
+  const amount = parseAmount(document.getElementById('budget-amount').value);
+  if (amount === null) { toast('⚠️ Montant invalide (nombre supérieur à 0)'); return; }
+  const template = appData.operations.find(o => o.id === _budgetEdit.id), month = _budgetEdit.month;
+  closeBudgetDialog();
+  if (!template) return;
+  setMonthBudget(template, month, amount);
+  saveLocal();
+  renderAll();
+  toast(`✅ Budget de ${monthTitle(+month.slice(0, 4), +month.slice(5, 7) - 1)} : ${fmt(amount)} (les autres mois ne changent pas)`, 5000);
+  if (accessToken) uploadToDrive().catch(() => {});
+});
+
 // Arrête le règlement automatique : les règlements à venir sont retirés, les passés restent des virements ordinaires
 async function deactivateCardSettlement(card, ask = true) {
   const key = card.autoSettle.key, todayStr = today();
@@ -2306,6 +2364,8 @@ function renderOperations() {
 
   const monthNav = document.getElementById('ops-month-nav');
   updateFiltersBadge();
+  const budgetBox = document.getElementById('ops-budget');
+  if (budgetBox) budgetBox.innerHTML = view.monthView ? budgetMonthHtml(accFilter, opsYear, opsMonth) : '';
 
   if (view.monthView) {
     monthNav.style.display = 'flex';
@@ -3926,7 +3986,8 @@ const HELP_TOPICS = {
         'Si une échéance programmée vers la carte existe (un budget par mois), elle reste prévue : les achats de la période s’en déduisent, seul le reste du budget est encore compté en plus.',
       ],
       example: next ? `Le ${formatDate(next.date)}, ${fmt(next.amount)} passeront de « ${esc(card.autoSettle.account)} » vers « ${esc(card.name)} » (montant à ce jour).` : '',
-      tips: ['Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois (l’application vous prévient).'],
+      tips: ['Ne saisissez plus de virement à la main vers la carte : il serait compté deux fois (l’application vous prévient).',
+        'Pour augmenter le budget d’un mois : « ✏️ Changer » sur la ligne du budget (fiche de la carte, ou liste des opérations de ce mois).'],
     };
   },
 };
@@ -4501,6 +4562,7 @@ document.getElementById('modal-confirm').addEventListener('click', (e) => { if (
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!document.getElementById('modal-confirm').classList.contains('hidden')) resolveConfirm(false);
+  else if (!document.getElementById('modal-budget').classList.contains('hidden')) closeBudgetDialog();
   else if (!document.getElementById('modal-info').classList.contains('hidden')) closeHelp();
   else if (!document.getElementById('modal-catedit').classList.contains('hidden')) closeCatDialog();
   else if (!document.getElementById('modal-cats').classList.contains('hidden')) closeCatManager();
@@ -7170,7 +7232,7 @@ function budgetCardOf(template) {
 function isolateMonth(template, occurrenceDate) {
   const base = template.nextPayment || template.date;
   const middle = occurrenceDate.slice(0, 7) > base.slice(0, 7) ? splitScheduled(template, occurrenceDate, {}) : template;
-  splitScheduled(middle, addMonthsClamped(occurrenceDate, 1), {});
+  if (!middle.endDate || middle.endDate.slice(0, 7) > occurrenceDate.slice(0, 7)) splitScheduled(middle, addMonthsClamped(occurrenceDate, 1), {});   // déjà arrêtée à la fin de ce mois : rien après
   return middle;
 }
 
