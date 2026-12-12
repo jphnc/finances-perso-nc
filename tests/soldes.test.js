@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'comingFlows', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -1804,7 +1804,7 @@ const finDe = (A, scope, date) => A.getScopeNames(scope).reduce((s, n) => s + A.
 
 test('bilan : échéances comptées, virements internes compensés, solde de début à solde de fin sans écart', () => {
   const A = loadAt(bilanData(), '2026-11-27T10:00:00');
-  assert.deepEqual(A.reportRange('mois', 2026, 10), { from: '2026-11-01', to: '2026-11-27', current: true });
+  assert.deepEqual(A.reportRange('mois', 2026, 10), { from: '2026-11-01', to: '2026-11-30', current: true });
   assert.deepEqual(A.reportRange('mois', 2026, 9), { from: '2026-10-01', to: '2026-10-31', current: false });
   const d = A.reportData('', '2026-11-01', '2026-11-27');
   assert.deepEqual([d.income.total, d.expense.total, d.transfers, d.adjustments], [210000, 74000, 0, 300]);
@@ -1821,8 +1821,9 @@ test('bilan imprimé : totaux, catégories avec part, budgets, mois par mois sur
   const A = loadAt(bilanData(), '2026-11-27T10:00:00');
   const mois = A.reportPrintDoc('', 'mois', 2026, 10);
   assert.equal(mois.title, 'Bilan Novembre 2026 - Tous les comptes');
-  for (const text of ['(en cours)', 'Dépenses par catégorie', 'Revenus par catégorie', 'Supermarché', '68 %', 'Budgets', F(-4000), F(-10000), 'Régularisations']) assert.ok(mois.html.includes(text), text);
-  assert.ok(!mois.html.includes('Mois par mois') && !mois.html.includes('Demain'));
+  for (const text of ['(en cours)', 'Dépenses par catégorie', 'Revenus par catégorie', 'Supermarché', '67 %', 'Budgets', F(-4000), F(-10000), 'Régularisations']) assert.ok(mois.html.includes(text), text);
+  assert.ok(!mois.html.includes('Mois par mois'));
+  assert.equal(A.reportData('', '2026-11-01', '2026-11-30').expense.total, 75000);       // le mois entier : la dépense du 29 est comptée
   assert.ok(!A.reportPrintDoc('', 'mois', 2026, 10, { sub: false }).html.includes('Supermarché'));
   const an = A.reportPrintDoc('__total', 'annee', 2026, 0);
   assert.equal(an.title, 'Bilan Année 2026 - Comptes du solde total');
@@ -1879,7 +1880,7 @@ test('analyses : mêmes revenus et dépenses que le bilan imprimé, mois par moi
       assert.deepEqual([f.income, f.expense], [b.income.total, b.expense.total], scope + ' ' + month);
     }
   }
-  assert.deepEqual(A.statsRange(2026, 10), ['2026-11-01', '2026-11-27']);
+  assert.deepEqual(A.statsRange(2026, 10), ['2026-11-01', '2026-11-31']);                    // le mois en cours compte en entier
   assert.deepEqual(A.statsRange(2026, 11), ['2026-12-01', '2026-12-31']);
   assert.equal(A.calcFlowSummary('carte', ...A.statsRange(2026, 9)).expense, 0);                 // achat du 26/10 : prélevé le 25/11
   assert.equal(A.calcFlowSummary('carte', ...A.statsRange(2026, 10)).expense, 4000);
@@ -2724,4 +2725,23 @@ test('statistiques : la bulle d’un morceau donne la catégorie, le mois, le mo
   assert.deepEqual(A.flowSegmentTip(flow, 'in'), { title: A.flowSegmentTip(flow, 'in').title, value: 500, lines: [] });
   assert.match(A.flowSegmentTip(flow, 'in').title, /^Revenus · novembre 2026$/i);
   assert.ok(htmlPage.includes('id="stats-accounts"') && !htmlPage.includes('id="stats-account"') && htmlPage.includes('id="flow-legend"'));
+});
+
+test('statistiques : le mois en cours compte en entier et la part à venir est connue', () => {
+  const d = { accounts: [{ name: 'a' }], operations: [
+    op({ id: '1', account: 'a', date: '2026-12-05', type: 'debit', amount: 100, label: 'fait', category: 'Alimentation' }),
+    op({ id: '2', account: 'a', date: '2026-12-25', type: 'debit', amount: 300, label: 'prévu', category: 'Alimentation' }),
+    op({ id: '3', account: 'a', date: '2026-12-28', type: 'debit', amount: 50, label: 'prévu aussi', category: 'Transport' }),
+    op({ id: '4', account: 'a', date: '2026-12-30', type: 'credit', amount: 900, label: 'paie', category: 'Revenus' }),
+    op({ id: '5', account: 'a', date: '2026-11-10', type: 'debit', amount: 70, label: 'avant', category: 'Transport' }),
+  ] };
+  const A = loadAt(d, '2026-12-13T10:00:00');
+  const [nov, dec] = A.calcMonthlyFlows('', 2026, 11, 2);
+  assert.equal(nov.coming, undefined);
+  assert.deepEqual([dec.income, dec.expense], [900, 450]);
+  assert.deepEqual(dec.coming, { income: 900, expense: 350, byCategory: { Alimentation: 300, Transport: 50 } });
+  const seg = A.expenseSegments([nov, dec]);
+  assert.deepEqual(seg.months[1].map(p => [p.cat, p.amount, p.coming]), [['Alimentation', 400, 300], ['Transport', 50, 50]]);
+  assert.ok(A.flowSegmentTip(dec, seg.months[1][0]).lines.some(l => /^dont à venir : 300 F$/.test(l)));
+  assert.deepEqual(A.flowSegmentTip(dec, 'in').lines, ['dont à venir : 900 F']);
 });

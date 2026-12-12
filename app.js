@@ -3745,10 +3745,10 @@ const HELP_TOPICS = {
       lead: 'Ce que vous avez reçu et dépensé pendant le mois affiché.',
       how: [
         "Revenus = l'argent reçu ; dépenses = l'argent payé.",
-        "Comme dans les soldes : vos opérations programmées comptent, et un achat par carte compte à sa date de prélèvement. Le mois en cours s'arrête à aujourd'hui.",
+        "Comme dans les soldes : vos opérations programmées comptent, et un achat par carte compte à sa date de prélèvement. Le mois en cours compte en entier, ce qui est à venir compris.",
         'Les virements entre vos comptes ne sont ni des revenus ni des dépenses : ils sont listés à part, sous « Virements entre comptes ».',
         "Solde = revenus − dépenses. Ce n'est pas le solde d'un compte : c'est ce qu'il reste (ou manque) sur le mois.",
-        'Les flèches ▲ ▼ comparent au mois précédent (à la même période si le mois est en cours). Pour les dépenses, une hausse est en rouge.',
+        'Les flèches ▲ ▼ comparent au mois précédent. Pour les dépenses, une hausse est en rouge.',
       ],
       example: `${label} : revenus <b>${fmt(f.income)}</b>, dépenses <b>${fmt(f.expense)}</b> → <b>${signedFmt(f.net)}</b>.`,
       tips: ["Un achat enregistré comme virement n'est pas compté en dépense : saisissez-le comme Opération."],
@@ -3762,6 +3762,7 @@ const HELP_TOPICS = {
       title: '📊 Revenus et dépenses sur 12 mois',
       lead: 'Par mois : une barre verte (revenus) et une barre de dépenses découpée par catégorie. Passez la souris sur un morceau pour voir la catégorie et son montant. Le mois affiché est surligné.',
       how: [
+        "Le mois en cours compte en entier : la partie datée après aujourd'hui est dessinée en plus clair.",
         "Les cases « Comptes pris en compte » (au-dessus des chiffres) choisissent les comptes comptés dans toutes les statistiques.",
         "Chaque couleur est une catégorie, toujours la même d'un mois à l'autre. Les plus petites sont réunies sous « Autres catégories » : la bulle en donne le détail.",
         'La moyenne ne porte que sur les mois complets : le mois en cours est exclu, ainsi que les mois sans aucune opération.',
@@ -4858,7 +4859,7 @@ function reportRange(span, year, month) {
   const from = span === 'annee' ? `${year}-01-01` : `${year}-${mm}-01`;
   const end = span === 'annee' ? `${year}-12-31` : localDateStr(new Date(year, month + 1, 0));
   const now = today();
-  return { from, to: end > now ? now : end, current: from <= now && end > now };
+  return { from, to: span === 'mois' || end <= now ? end : now, current: from <= now && end > now };   // un mois : toujours en entier, comme l'écran
 }
 // Les chiffres d'un bilan : ce que les comptes ont enregistré entre deux dates (opérations saisies et échéances
 // programmées, comme dans les soldes). Les virements entre les comptes choisis se compensent.
@@ -6683,10 +6684,20 @@ function saveStatsAccounts(selected) {
   renderStats();
 }
 
-// Dates d'un mois pour les analyses : le mois en cours s'arrête à aujourd'hui, comme le bilan imprimé
+// Dates d'un mois pour les statistiques : toujours le mois entier (le mois en cours compte aussi ce qui est à venir)
 function statsRange(year, month) {
-  const key = `${year}-${String(month + 1).padStart(2, '0')}`, now = today();
-  return [`${key}-01`, now.slice(0, 7) === key ? now : `${key}-31`];
+  const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+  return [`${key}-01`, `${key}-31`];
+}
+// Part d'un mois encore à venir (datée après aujourd'hui) : null s'il n'y en a pas, sinon revenus, dépenses et détail par catégorie
+function comingFlows(accountFilter, year, month, full) {
+  const [from, to] = statsRange(year, month), now = today();
+  if (now < from || now >= to) return null;
+  const done = calcFlowSummary(accountFilter, from, now);
+  const byCategory = {};
+  for (const [cat, v] of Object.entries(full.byCategory)) if (v - (done.byCategory[cat] || 0) > 0) byCategory[cat] = v - (done.byCategory[cat] || 0);
+  const income = full.income - done.income, expense = full.expense - done.expense;
+  return income > 0 || expense > 0 ? { income, expense, byCategory } : null;
 }
 
 // Revenus / dépenses de chacun des `count` mois qui se terminent au mois (endYear, endMonth), du plus ancien au plus récent.
@@ -6695,7 +6706,8 @@ function calcMonthlyFlows(accountFilter, endYear, endMonth, count) {
   for (let i = count - 1; i >= 0; i--) {
     const d = new Date(endYear, endMonth - i, 1);
     const f = calcFlowSummary(accountFilter, ...statsRange(d.getFullYear(), d.getMonth()));
-    out.push({ year: d.getFullYear(), month: d.getMonth(), income: f.income, expense: f.expense, net: f.net, byCategory: f.byCategory });
+    const coming = comingFlows(accountFilter, d.getFullYear(), d.getMonth(), f);
+    out.push({ year: d.getFullYear(), month: d.getMonth(), income: f.income, expense: f.expense, net: f.net, byCategory: f.byCategory, ...(coming ? { coming } : {}) });
   }
   return out;
 }
@@ -6711,9 +6723,11 @@ function expenseSegments(flows, maxCats = 6) {
   const color = cat => (cat === OTHER_CATEGORIES ? '#90a4ae' : catColor(cat));
   const months = flows.map(f => {
     const segments = [];
-    for (const cat of shown) if ((f.byCategory || {})[cat] > 0) segments.push({ cat, amount: f.byCategory[cat], color: color(cat) });
+    const later = cat => (f.coming && f.coming.byCategory[cat]) || 0;
+    for (const cat of shown) if ((f.byCategory || {})[cat] > 0) segments.push({ cat, amount: f.byCategory[cat], color: color(cat), ...(later(cat) ? { coming: later(cat) } : {}) });
     const others = grouped.filter(cat => (f.byCategory || {})[cat] > 0).map(cat => [cat, f.byCategory[cat]]).sort((a, b) => b[1] - a[1]);
-    if (others.length) segments.push({ cat: OTHER_CATEGORIES, amount: others.reduce((sum, [, v]) => sum + v, 0), color: color(OTHER_CATEGORIES), others });
+    const othersLater = others.reduce((sum, [cat]) => sum + later(cat), 0);
+    if (others.length) segments.push({ cat: OTHER_CATEGORIES, amount: others.reduce((sum, [, v]) => sum + v, 0), color: color(OTHER_CATEGORIES), others, ...(othersLater ? { coming: othersLater } : {}) });
     return segments;
   });
   return { legend: [...shown, ...(grouped.length ? [OTHER_CATEGORIES] : [])].map(cat => ({ cat, color: color(cat) })), months };
@@ -6798,15 +6812,12 @@ function renderStats() {
   const noAccount = Array.isArray(accFilter) && !accFilter.length;      // aucune case cochée
   const range = (yy, mm) => { const k = `${yy}-${String(mm + 1).padStart(2, '0')}`; return [`${k}-01`, `${k}-31`]; };
   const cur = calcFlowSummary(accFilter, ...statsRange(y, m));
-  // Mois précédent ; pour le mois en cours (incomplet), on le compare à la même période du mois précédent
+  // Comparaison avec le mois précédent, mois entier contre mois entier
   const pd = new Date(y, m - 1, 1);
-  const now = new Date();
-  const sameMonth = y === now.getFullYear() && m === now.getMonth();
   const [prevFrom, prevEnd] = range(pd.getFullYear(), pd.getMonth());
-  const prevDays = new Date(pd.getFullYear(), pd.getMonth() + 1, 0).getDate();
-  const prevTo = sameMonth ? prevEnd.slice(0, 8) + String(Math.min(now.getDate(), prevDays)).padStart(2, '0') : prevEnd;
-  const prev = calcFlowSummary(accFilter, prevFrom, prevTo);
-  const prevName = pd.toLocaleDateString('fr-FR', { month: 'long' }) + (sameMonth ? ` (1er au ${Math.min(now.getDate(), prevDays)})` : '');
+  const prev = calcFlowSummary(accFilter, prevFrom, prevEnd);
+  const prevName = pd.toLocaleDateString('fr-FR', { month: 'long' });
+  const coming = comingFlows(accFilter, y, m, cur);
   const { income, expense, net } = cur;
 
   document.getElementById('stat-income').textContent  = fmt(income);
@@ -6822,6 +6833,7 @@ function renderStats() {
   if (ce) parts.push(`dépenses ${ce}`);
   document.getElementById('stat-compare').innerHTML = parts.length
     ? `<span class="muted">par rapport à ${esc(prevName)} :</span> ${parts.join(' · ')}` : '';
+  if (coming) document.getElementById('stat-compare').innerHTML += `<div class="muted">Mois entier, dont à venir après aujourd’hui : dépenses <b class="pv">${fmt(coming.expense)}</b>${coming.income > 0 ? `, revenus <b class="pv">${fmt(coming.income)}</b>` : ''}.</div>`;
   if (noAccount) document.getElementById('stat-compare').innerHTML = '<span class="muted">Cochez au moins un compte pour voir les statistiques.</span>';
 
   // Dépenses par catégorie (les 8 premières), avec la part du total et la variation par rapport au mois précédent
@@ -6915,16 +6927,19 @@ function renderFlowChart() {
   }).join('');
   // le mois affiché (dernier) est mis en évidence
   const hl = `<rect x="${pad.left + (n - 1) * gap}" y="${pad.top}" width="${gap}" height="${ch}" fill="var(--primary)" opacity="0.08" rx="4"/>`;
+  const veil = (x, y, h) => `<rect x="${x}" y="${y}" width="${bw}" height="${h}" fill="var(--card)" opacity="0.55" pointer-events="none"/>`;
   const bars = flows.map((f, i) => {
     const cx = pad.left + i * gap + gap / 2;
     const income = f.income > 0 ? `<rect data-seg="${i}:in" x="${cx - bw - 1}" y="${yScale(f.income)}" width="${bw}" height="${baseY - yScale(f.income)}" fill="#81c784" rx="2" opacity="0.95"/>` : '';
+    const incomeVeil = f.coming && f.coming.income > 0 ? veil(cx - bw - 1, yScale(f.income), yScale(f.income - f.coming.income) - yScale(f.income)) : '';
     let cum = 0;
     const stack = seg.months[i].map((part, j) => {
       const top = yScale(cum + part.amount), bottom = yScale(cum);
       cum += part.amount;
-      return `<rect data-seg="${i}:${j}" x="${cx + 1}" y="${top}" width="${bw}" height="${Math.max(0.6, bottom - top)}" fill="${part.color}" stroke="var(--card)" stroke-width="0.4" opacity="0.95"/>`;
+      return `<rect data-seg="${i}:${j}" x="${cx + 1}" y="${top}" width="${bw}" height="${Math.max(0.6, bottom - top)}" fill="${part.color}" stroke="var(--card)" stroke-width="0.4" opacity="0.95"/>`
+        + (part.coming ? veil(cx + 1, top, (bottom - top) * Math.min(1, part.coming / part.amount)) : '');
     }).join('');
-    return income + stack;
+    return income + incomeVeil + stack;
   }).join('');
   const labels = flows.map((f, i) => {
     const cx = pad.left + i * gap + gap / 2;
@@ -6939,7 +6954,8 @@ function renderFlowChart() {
   </svg>`;
   box._flow = { flows, seg };
   const legend = document.getElementById('flow-legend');
-  if (legend) legend.innerHTML = '<span><i style="background:#81c784"></i>Revenus</span>' + seg.legend.map(l => `<span><i style="background:${l.color}"></i>${esc(String(l.cat).trim())}</span>`).join('');
+  if (legend) legend.innerHTML = '<span><i style="background:#81c784"></i>Revenus</span>' + seg.legend.map(l => `<span><i style="background:${l.color}"></i>${esc(String(l.cat).trim())}</span>`).join('')
+    + (flows.some(f => f.coming) ? '<span>Partie claire : à venir</span>' : '');
 
   const now = new Date();
   const avg = averageCompleteMonths(flows, now.getFullYear(), now.getMonth());
@@ -6952,10 +6968,11 @@ function renderFlowChart() {
 // Bulle d'un morceau de colonne : catégorie, mois, montant (et, pour « Autres catégories », ce qu'elles contiennent)
 function flowSegmentTip(flow, part) {
   const month = monthTitle(flow.year, flow.month);
-  if (part === 'in') return { title: 'Revenus · ' + month, value: flow.income, lines: [] };
+  const later = v => (v > 0 ? ['dont à venir : ' + fmt(v)] : []);
+  if (part === 'in') return { title: 'Revenus · ' + month, value: flow.income, lines: later(flow.coming && flow.coming.income) };
   const pct = flow.expense ? Math.round((part.amount / flow.expense) * 100) : 0;
   return { title: String(part.cat).trim() + ' · ' + month, value: part.amount,
-    lines: [pct + ' % des dépenses du mois', ...(part.others || []).slice(0, 6).map(([cat, v]) => String(cat).trim() + ' : ' + fmt(v)), ...((part.others || []).length > 6 ? ['…'] : [])] };
+    lines: [pct + ' % des dépenses du mois', ...later(part.coming), ...(part.others || []).slice(0, 6).map(([cat, v]) => String(cat).trim() + ' : ' + fmt(v)), ...((part.others || []).length > 6 ? ['…'] : [])] };
 }
 
 document.getElementById('stats-accounts').addEventListener('change', (e) => saveStatsAccounts(readChecks(e.currentTarget)));
