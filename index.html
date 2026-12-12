@@ -46,7 +46,10 @@
 
 <!-- ===== ÉCRAN PRINCIPAL ===== -->
 <div id="screen-main" class="screen">
-  <button type="button" id="btn-search" class="search-fab" aria-haspopup="dialog">🔍 <span>Rechercher</span></button>
+  <div class="top-left">
+    <button type="button" id="btn-search" class="search-fab" aria-haspopup="dialog">🔍 <span>Rechercher</span></button>
+    <button type="button" id="btn-tips" class="tips-fab" aria-pressed="false" aria-label="Aide au survol de la souris">💡</button>
+  </div>
 
   <!-- Pastille de connexion : l'état de la connexion à Google Drive reste visible dans le coin de l'écran -->
   <button type="button" id="conn-badge" class="conn-badge off" title="Non connecté">
@@ -464,6 +467,10 @@
         <div class="settings-row">
           <label for="cfg-help-icons" style="flex:1;flex-direction:row;align-items:center;margin:0;font-size:0.95rem;font-weight:400;color:var(--text);cursor:pointer">Afficher les boutons d'aide <span class="info-btn demo" aria-hidden="true">i</span></label>
           <input type="checkbox" id="cfg-help-icons" checked style="width:22px;height:22px;accent-color:var(--primary)">
+        </div>
+        <div class="settings-row">
+          <label for="cfg-tips" style="flex:1;flex-direction:row;align-items:center;margin:0;font-size:0.95rem;font-weight:400;color:var(--text);cursor:pointer">Aide au survol de la souris (bouton 💡)</label>
+          <input type="checkbox" id="cfg-tips" style="width:22px;height:22px;accent-color:var(--primary)">
         </div>
         <div class="settings-row">
           <label for="cfg-privacy-start" style="flex:1;flex-direction:row;align-items:center;margin:0;font-size:0.95rem;font-weight:400;color:var(--text);cursor:pointer">Démarrer en mode discret<button type="button" class="info-btn" data-help="mode-discret" aria-label="Aide" aria-haspopup="dialog">i</button></label>
@@ -933,7 +940,140 @@
       <h3 style="margin:0">Aide — Finances Perso NC</h3>
       <button id="btn-help-close" style="background:none;border:none;font-size:1.3rem;cursor:pointer">✕</button>
     </div>
-    <p class="help-intro">Touchez le bouton <span class="info-btn demo" aria-hidden="true">i</span> à côté d'un titre ou d'un chiffre : une explication courte s'affiche, avec vos propres montants. Vous pouvez masquer ces boutons dans Paramètres › Général.</p>
+    <p class="help-intro"><b>Sur ordinateur</b>, touchez le bouton <b>💡</b> en haut de l'écran pour activer l'aide au survol : ensuite, passez la souris sur un bouton ou un réglage et une bulle explique à quoi il sert (retouchez 💡 pour l'éteindre). <b>Sur téléphone</b>, touchez le bouton <span class="info-btn demo" aria-hidden="true">i</span> à côté d'un titre ou d'un chiffre : une explication courte s'affiche, avec vos propres montants. Vous pouvez masquer les bulles et ces boutons dans Paramètres › Général.</p>
+
+    <p class="help-group">Comment faire ?</p>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Créer un compte
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Touchez <b>Paramètres</b> (en bas), puis la ligne <b>🏦 Comptes</b> pour l'ouvrir.</li>
+          <li>Dans « Gestion des comptes », écrivez le nom du compte dans la case <b>Nom du nouveau compte</b> (ex. Courant, Épargne, Carte bleu).</li>
+          <li>Touchez <b>+ Créer</b>. Le compte apparaît dans la liste et sur l'écran Comptes.</li>
+          <li>Le compte démarre à <b>0 F</b>. Pour partir de votre vrai solde : dans <b>Saisie opération</b>, choisissez <b>➕ Revenu</b>, saisissez le montant du solde, le libellé « Solde de départ », ce compte et la date, puis touchez <b>✅ Enregistrer</b>.</li>
+          <li>Une carte bancaire à débit différé se règle ensuite dans « Carte à débit différé » (même écran).</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="account">Aller créer un compte</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Saisir une dépense ou un revenu
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Touchez <b>Saisie opération</b> (au milieu, en bas), puis <b>💳 Opération</b>.</li>
+          <li>Choisissez <b>➖ Dépense</b> (de l'argent sort) ou <b>➕ Revenu</b> (de l'argent entre).</li>
+          <li>Tapez le <b>Montant</b> en F CFP, puis le <b>Libellé</b> (ex. Carrefour). Les libellés déjà utilisés sont proposés avec leur catégorie.</li>
+          <li>Vérifiez la <b>Catégorie</b>, le <b>Compte</b> et la <b>Date</b> (aujourd'hui par défaut).</li>
+          <li>Touchez <b>✅ Enregistrer</b>. Pendant quelques secondes, le bouton <b>Annuler</b> retire l'opération.</li>
+        </ol>
+        <p>Les boutons « Fréquents » refont en un geste une opération habituelle. Sur une carte à débit différé, vous pouvez aussi choisir la date de prélèvement et payer <b>en plusieurs fois</b>.</p>
+        <button type="button" class="btn-secondary howto-go" data-go="entry">Aller saisir une opération</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Faire un virement entre deux comptes
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Touchez <b>Saisie opération</b>, puis <b>🔄 Virement</b>.</li>
+          <li>Choisissez le <b>Compte source (débit)</b> : celui qui donne l'argent, et le <b>Compte destination (crédit)</b> : celui qui le reçoit.</li>
+          <li>Tapez le <b>Montant</b> et vérifiez la <b>Date</b>.</li>
+          <li>Touchez <b>🔄 Effectuer le virement</b> : l'application crée la sortie sur un compte et l'entrée sur l'autre.</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="transfer">Aller faire un virement</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Régler l'application (paramètres)
+      </button>
+      <div class="help-body hidden">
+        <p>Touchez <b>Paramètres</b> (en bas). Les réglages sont rangés en parties : touchez le titre d'une partie pour l'ouvrir.</p>
+        <ol class="howto">
+          <li><b>🎨 Général</b> : mode sombre, fond et couleur du cadre du solde, boutons « i » et bulles d'aide, mode discret.</li>
+          <li><b>🏦 Comptes</b> : créer, renommer ou supprimer des comptes ; choisir les comptes comptés dans le solde total ; régler une carte bancaire.</li>
+          <li><b>🏷️ Catégories, budgets &amp; alertes</b> : vos catégories, un budget mensuel par catégorie, une alerte quand un compte descend sous un seuil.</li>
+          <li><b>☁️ Synchronisation, import &amp; export</b> : envoyer ou récupérer vos données sur Drive, coller des opérations copiées sur le site de votre banque, exporter vers un tableur.</li>
+          <li><b>💾 Sauvegardes</b> : copies de secours dans un fichier ou dans un dossier.</li>
+          <li><b>🔒 Sécurité</b> : un mot de passe qui verrouille l'écran.</li>
+          <li><b>🛠️ Application</b> : chercher une mise à jour, se déconnecter. <b>⚠️ Zone dangereuse</b> : tout effacer.</li>
+        </ol>
+        <p><b>Astuce :</b> sur ordinateur, activez le bouton <b>💡</b> en haut de l'écran, puis passez la souris sur n'importe quel bouton ou réglage : une bulle explique à quoi il sert.</p>
+        <button type="button" class="btn-secondary howto-go" data-go="settings">Aller aux paramètres</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Ajouter une opération qui revient chaque mois
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Touchez <b>Programmées</b>, puis <b>➕</b>.</li>
+          <li>Donnez un <b>Libellé</b> (ex. Loyer), un <b>Montant</b>, le <b>Type</b> (dépense, revenu ou virement), le <b>Compte</b> et la <b>Fréquence</b> (mensuelle…).</li>
+          <li>Choisissez la <b>Prochaine échéance</b>. La <b>Date de fin</b> est facultative.</li>
+          <li>Touchez <b>✅ Enregistrer</b> : elle est comptée chaque mois dans vos soldes à venir et vos projections.</li>
+        </ol>
+        <p>Le jour où elle arrive, <b>✅ Passer</b> la transforme en vraie opération (avec le montant réel si besoin).</p>
+        <button type="button" class="btn-secondary howto-go" data-go="scheduled">Aller créer une échéance</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Suivre ma carte bancaire (débit différé)
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Dans <b>Paramètres › 🏦 Comptes › Carte à débit différé</b>, choisissez la carte, le <b>jour d'arrêté</b>, le <b>jour de prélèvement</b> et le <b>plafond</b>, puis touchez <b>💾 Enregistrer la config carte</b>.</li>
+          <li>Saisissez vos achats sur ce compte dans <b>Saisie opération</b>. L'écran <b>Comptes</b> montre le total à prélever, l'encours des 30 jours et le plafond restant.</li>
+          <li>Pour qu'elle se règle toute seule, cochez <b>Régler la carte automatiquement…</b> et choisissez le compte et le nombre de jours après l'arrêté.</li>
+          <li>Un achat en plusieurs fois : dans la saisie, choisissez <b>En 3 fois</b> (ou plus) : un paiement par mois.</li>
+          <li>Si vous avez un budget mensuel pour la carte (une échéance programmée vers elle), la ligne <b>Budget carte</b> sous le mois (Opérations) ou dans la fiche de la carte montre ce qu'il reste ; <b>✏️ Changer</b> le modifie pour ce mois.</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="card">Aller aux réglages de la carte</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Retrouver une opération
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li>Touchez <b>Opérations</b> et tapez un mot, un montant ou une catégorie dans la recherche. Le bouton <b>🔍</b> en haut à gauche cherche depuis n'importe quel écran.</li>
+          <li>Pour parcourir un compte mois par mois : <b>⚙️ Filtres</b>, puis choisissez le compte ; les flèches ◀ ▶ changent de mois.</li>
+          <li>Touchez une opération pour la <b>modifier</b> ou la <b>supprimer</b> ; la case à gauche la <b>pointe</b> (vérifiée sur votre relevé).</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="search">Aller chercher une opération</button>
+      </div>
+    </div>
+
+    <div class="help-section">
+      <button type="button" class="help-toggle">
+        <span class="help-arrow">▶</span> Mettre mes données en sécurité
+      </button>
+      <div class="help-body hidden">
+        <ol class="howto">
+          <li><b>Drive</b> : touchez la pastille « Non connecté » en haut à droite et connectez-vous avec Google. Vos comptes sont alors copiés sur Drive et retrouvés sur vos autres appareils.</li>
+          <li><b>Sauvegardes</b> : dans Paramètres › 💾 Sauvegardes, touchez <b>💾 Télécharger</b> pour garder un fichier, ou <b>📁 Choisir le dossier</b> pour une copie automatique.</li>
+          <li><b>Mot de passe</b> : dans Paramètres › 🔒 Sécurité. Il verrouille l'écran mais ne chiffre pas les données : protégez aussi votre appareil.</li>
+        </ol>
+        <button type="button" class="btn-secondary howto-go" data-go="safety">Aller aux sauvegardes</button>
+      </div>
+    </div>
+
+    <p class="help-group">Chaque écran en détail</p>
+
 
     <div class="help-section">
       <button type="button" class="help-toggle">
@@ -996,7 +1136,7 @@
         <p><b>Date de fin</b> : optionnelle, l'opération disparaît des projections après cette date.</p>
         <p><b>Virement programmé</b> : choisissez "Virement" dans le type pour créer un transfert récurrent entre comptes.</p>
         <p><b>✅ Passer</b> : convertit l'échéance en opération réelle. Vous pouvez modifier le montant pour ce mois uniquement. La prochaine échéance avance automatiquement.</p>
-        <p><b>✏️ Modif.</b> : modifiez le montant, la fréquence ou le compte pour toutes les échéances futures.</p>
+        <p><b>✏️ Modifier</b> : change le montant, la fréquence ou le compte. Choisissez « Appliquer les changements » : à partir de la date (le passé reste), aussi le passé, ou — pour le budget d'une carte — seulement une échéance.</p>
       </div>
     </div>
 

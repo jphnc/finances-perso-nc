@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -54,10 +54,10 @@ function extractConst(name) {
   if (i < 0) throw new Error('constante introuvable dans app.js : ' + name);
   return src.slice(i, src.indexOf('\n};\n', i) + 4);
 }
-const CODE = PRELUDE + '\n' + NAMES.map(extract).join('\n') + '\n' + extractConst('HELP_TOPICS');
+const CODE = PRELUDE + '\n' + NAMES.map(extract).join('\n') + '\n' + extractConst('HELP_TOPICS') + '\n' + extractConst('TIPS');
 
 function load(data) {
-  return new Function('init', `let appData = init;\n${CODE}\nreturn { ${NAMES.join(', ')}, HELP_TOPICS, getData: () => appData };`)(data);
+  return new Function('init', `let appData = init;\n${CODE}\nreturn { ${NAMES.join(', ')}, HELP_TOPICS, TIPS, getData: () => appData };`)(data);
 }
 // Même chargement avec une horloge figée : les fonctions de projection lisent « new Date() ».
 function loadAt(data, iso) {
@@ -66,7 +66,7 @@ function loadAt(data, iso) {
     constructor(...a) { if (a.length) super(...a); else super(fixed); }
     static now() { return fixed; }
   }
-  return new Function('init', 'Date', `let appData = init;\n${CODE}\nreturn { ${NAMES.join(', ')}, HELP_TOPICS, getData: () => appData };`)(data, FakeDate);
+  return new Function('init', 'Date', `let appData = init;\n${CODE}\nreturn { ${NAMES.join(', ')}, HELP_TOPICS, TIPS, getData: () => appData };`)(data, FakeDate);
 }
 const op = (o) => ({ opType: 'Operation', category: 'Autre', ...o });
 
@@ -2558,4 +2558,80 @@ test('budget carte du mois en cours : l’augmenter laisse un reste à prévoir,
   A.reconcileCards('2026-12-12');
   assert.deepEqual(['2026-12', '2027-01', '2027-02', '2027-03'].map(m => A.cardBudgetOfMonth(card, m).budget), [500000, 250000, 100000, 100000]);
   assert.equal(A.reconcileCards('2026-12-12'), false);
+});
+
+// ── Infobulles : à quoi sert chaque commande ──
+const htmlPage = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const pageIds = [...htmlPage.matchAll(/<(button|select|input|textarea|summary)\b[^>]*?\bid="([^"]+)"/g)].map(m => m[2]);
+
+test('infobulles : chaque bouton, champ et liste de la page a une explication (hors champs cachés)', () => {
+  const A = load({ accounts: [], operations: [] });
+  const cachés = ['inp-type', 'bg-photo-input', 'backup-file-input'];                 // champs que l'utilisateur ne voit pas
+  const sans = pageIds.filter(id => !cachés.includes(id) && !A.TIPS.ids[id]);
+  assert.deepEqual(sans, [], 'éléments sans explication : ' + sans.join(', '));
+  const inconnus = Object.keys(A.TIPS.ids).filter(id => !htmlPage.includes('id="' + id + '"'));
+  assert.deepEqual(inconnus, [], 'explications pour des éléments qui n’existent pas : ' + inconnus.join(', '));
+});
+
+test('infobulles : les onglets, les actions et les règles sont couverts, les textes sont courts et complets', () => {
+  const A = load({ accounts: [], operations: [] });
+  for (const tab of new Set([...htmlPage.matchAll(/data-tab="([^"]+)"/g)].map(m => m[1]))) {
+    assert.ok(A.TIPS.rules.some(([selector]) => selector === '[data-tab="' + tab + '"]'), 'onglet sans explication : ' + tab);
+  }
+  for (const action of new Set([...src.matchAll(/data-action="([a-z-]+)"/g)].map(m => m[1]))) {
+    assert.ok(A.TIPS.actions[action], 'action sans explication : ' + action);
+  }
+  const texts = [...Object.values(A.TIPS.ids), ...Object.values(A.TIPS.actions), ...A.TIPS.rules.map(r => r[1])];
+  for (const text of texts) {
+    assert.ok(text.length >= 10 && text.length <= 200, 'texte trop court ou trop long : ' + text);
+    assert.match(text, /[.…)]$/, 'texte sans point final : ' + text);
+    assert.ok(!/<|>/.test(text), 'pas de balise dans une infobulle : ' + text);
+  }
+});
+
+test('infobulles : l’explication suit l’ordre texte posé, identifiant, action, règle ; un libellé prend celle de son champ', () => {
+  const A = load({ accounts: [], operations: [] });
+  const el = (o = {}) => ({ nodeType: 1, id: '', dataset: {}, tagName: 'DIV', matches: () => false, ...o });
+  assert.equal(A.tipFor(null), '');
+  assert.equal(A.tipFor({ nodeType: 3 }), '');
+  assert.equal(A.tipFor(el({ dataset: { tip: 'À la main.' }, id: 'btn-help' })), 'À la main.');
+  assert.equal(A.tipFor(el({ id: 'btn-help' })), A.TIPS.ids['btn-help']);
+  assert.equal(A.tipFor(el({ dataset: { action: 'point' } })), A.TIPS.actions.point);
+  assert.equal(A.tipFor(el({ matches: s => s === '[data-tab="settings"]' })), A.TIPS.rules.find(r => r[0] === '[data-tab="settings"]')[1]);
+  assert.equal(A.tipFor(el()), '');
+  const field = el({ id: 'inp-amount', tagName: 'INPUT' });
+  assert.equal(A.tipFor(el({ tagName: 'LABEL', control: field })), A.TIPS.ids['inp-amount']);
+  assert.equal(A.tipFor(el({ tagName: 'LABEL', querySelector: () => field })), A.TIPS.ids['inp-amount']);
+  assert.equal(A.tipFor(el({ tagName: 'LABEL', querySelector: () => null })), '');
+});
+
+test('infobulles : la bulle reste entière dans l’écran, sous l’élément ou au-dessus', () => {
+  const A = load({ accounts: [], operations: [] });
+  const view = { w: 800, h: 600 }, size = { w: 200, h: 60 };
+  assert.deepEqual(A.tipPosition({ left: 300, top: 100, right: 400, bottom: 130, width: 100 }, size, view), { left: 250, top: 138 });   // sous, centrée
+  assert.deepEqual(A.tipPosition({ left: 0, top: 100, right: 40, bottom: 130, width: 40 }, size, view), { left: 8, top: 138 });         // collée à gauche
+  assert.deepEqual(A.tipPosition({ left: 760, top: 100, right: 800, bottom: 130, width: 40 }, size, view), { left: 592, top: 138 });    // collée à droite
+  assert.deepEqual(A.tipPosition({ left: 300, top: 560, right: 400, bottom: 590, width: 100 }, size, view), { left: 250, top: 492 });   // pas de place dessous : au-dessus
+  assert.ok(A.tipPosition({ left: 0, top: 0, right: 10, bottom: 590, width: 10 }, { w: 900, h: 700 }, view).top >= 8);                  // bulle plus grande que l'écran
+});
+
+test('aide « Comment faire ? » : chaque guide a un bouton qui emmène vers un écran qui existe', () => {
+  const targets = [...htmlPage.matchAll(/class="btn-secondary howto-go" data-go="([a-z]+)"/g)].map(m => m[1]);
+  assert.ok(targets.length >= 8);
+  const block = /const HOWTO_GO = \{([\s\S]*?)\n\};/.exec(src)[1];
+  for (const target of targets) assert.ok(new RegExp('\\b' + target + ': ').test(block), 'bouton « ' + target + ' » sans destination');
+  for (const id of [...block.matchAll(/getElementById\('([^']+)'\)|openSettingsPart\('([^']+)'\)/g)].map(m => m[1] || m[2])) assert.ok(htmlPage.includes('id="' + id + '"'), 'élément introuvable : ' + id);
+  for (const tab of [...block.matchAll(/showTab\('([^']+)'\)/g)].map(m => m[1])) assert.ok(htmlPage.includes('id="tab-' + tab + '"'), 'onglet introuvable : ' + tab);
+  for (const title of ['Créer un compte', 'Saisir une dépense ou un revenu', 'Faire un virement entre deux comptes', 'Régler l\'application (paramètres)']) assert.ok(htmlPage.includes(title), 'guide absent : ' + title);
+});
+
+test('aide au survol : éteinte au départ, un bouton 💡 l’allume ; son texte suit l’état', () => {
+  const A = load({ accounts: [], operations: [] });
+  assert.match(A.tipsButtonTip(false), /^Activer l'aide au survol/);
+  assert.match(A.tipsButtonTip(true), /activée.*désactiver/);
+  assert.ok(htmlPage.includes('id="btn-tips"') && htmlPage.includes('aria-pressed="false"'));
+  assert.ok(!/id="cfg-tips"[^>]*checked/.test(htmlPage), 'la case des paramètres est décochée au départ');
+  assert.match(htmlPage, /touchez le bouton <b>💡<\/b>/);
+  assert.ok(A.TIPS.ids['btn-tips'] && A.TIPS.ids['cfg-tips']);
+  assert.match(src, /localStorage\.getItem\('finances_tips'\) === '1'/);                   // éteinte tant qu'on ne l'a pas allumée
 });

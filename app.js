@@ -5723,6 +5723,375 @@ document.getElementById('btn-help-close').addEventListener('click', () => {
   document.getElementById('modal-help').classList.add('hidden');
 });
 
+// ── INFOBULLES : à quoi sert chaque commande (bulle au survol de la souris) ──────
+// Chaque bouton, champ ou liste a une courte explication, écrite ici ; elle s'affiche quand on passe la souris dessus
+// (ou qu'on y arrive au clavier). Cherchée dans l'ordre : identifiant, action, puis règles (sélecteurs CSS).
+const TIPS = {
+  ids: {
+    'lock-password': "Tapez votre mot de passe pour ouvrir l'application.",
+    'btn-unlock': "Ouvre l'application si le mot de passe est bon.",
+    'btn-login': "Se connecter avec votre compte Google : vos comptes sont mis en sécurité sur Drive et retrouvés sur tous vos appareils.",
+    'btn-skip-login': "Utiliser l'application sans connexion : tout reste enregistré sur cet appareil seulement.",
+    'btn-search': "Chercher une opération par mot, montant ou date, depuis n'importe quel écran.",
+    'conn-badge': "Indique si vous êtes connecté à Google Drive. Touchez-le pour vous connecter ou envoyer vos données maintenant.",
+    'btn-help': "Aide : comment créer un compte, saisir une opération, régler l'application.",
+    'btn-print-dashboard': "Imprimer, ou enregistrer en PDF, les soldes de vos comptes.",
+    'btn-sync': "Envoyer vos données vers Drive et récupérer celles de vos autres appareils.",
+    'backup-alert-fix': "Autoriser de nouveau le dossier où l'application dépose une copie de secours.",
+    'backup-alert-close': "Masquer ce message.",
+    'dtab-comptes': "Voir vos comptes, leur solde et vos cartes.",
+    'dtab-activite': "Voir ce qui arrive bientôt et les dernières opérations.",
+    'dtab-analyses': "Voir où va votre argent : revenus, dépenses, catégories.",
+    'dtab-projection': "Voir l'évolution probable de vos soldes dans les mois à venir.",
+    'btn-privacy': "Masquer ou afficher tous les montants (utile devant quelqu'un).",
+    'balance-day': "Choisir le jour pour lequel le solde est affiché : aujourd'hui, fin de mois ou un jour précis.",
+    'balance-date-picker': "Voir le solde à une autre date, passée ou à venir.",
+    'btn-balance-date-today': "Revenir au solde d'aujourd'hui.",
+    'qa-expense': "Saisir une dépense ou un revenu.",
+    'qa-transfer': "Transférer de l'argent d'un de vos comptes à un autre.",
+    'qa-scheduled': "Voir et gérer vos opérations programmées (celles qui reviennent chaque mois).",
+    'soon-all': "Voir toutes les opérations des 30 prochains jours.",
+    'wealth-account': "Choisir les comptes montrés dans le graphique.",
+    'wealth-day': "Choisir le jour du mois où le solde est lu : fin de mois ou un jour précis.",
+    'btn-stats-prev': "Mois précédent.",
+    'btn-stats-next': "Mois suivant.",
+    'stats-account': "Choisir le compte analysé (ou tous).",
+    'proj-horizon': "Choisir la durée de la projection : de 6 mois à 5 ans.",
+    'proj-cutday': "Jour du mois où le solde est lu. Laissez vide pour la fin de mois.",
+    'btn-sort-ops': "Inverser l'ordre de la liste : du plus récent au plus ancien, ou l'inverse.",
+    'btn-print-ops': "Imprimer, ou enregistrer en PDF, ce qui est affiché.",
+    'btn-ops-month-prev': "Mois précédent.",
+    'btn-ops-month-next': "Mois suivant.",
+    'filter-search': "Taper un mot, un montant ou une catégorie pour retrouver une opération.",
+    'btn-toggle-filters': "Afficher les filtres : compte, type, catégorie, dates, montants. Choisir un compte permet de le parcourir mois par mois.",
+    'filter-account': "Voir seulement un compte. Avec un compte choisi, la liste est classée mois par mois avec le solde après chaque ligne.",
+    'filter-type': "Voir seulement les dépenses, ou seulement les revenus.",
+    'filter-category': "Voir seulement une catégorie.",
+    'filter-date-from': "Voir les opérations à partir de cette date.",
+    'filter-date-to': "Voir les opérations jusqu'à cette date.",
+    'filter-amount-min': "Voir les opérations d'au moins ce montant.",
+    'filter-amount-max': "Voir les opérations d'au plus ce montant.",
+    'btn-filter-reset': "Enlever tous les filtres.",
+    'btn-mode-expense': "Saisir une dépense ou un revenu sur un compte.",
+    'btn-mode-transfer': "Faire un virement entre deux de vos comptes.",
+    'trf-date': "Date du virement.",
+    'trf-from': "Compte qui donne l'argent : il sera débité.",
+    'trf-to': "Compte qui reçoit l'argent : il sera crédité.",
+    'trf-amount': "Montant à transférer, en F CFP, sans virgule.",
+    'trf-comment': "Note facultative pour vous souvenir de la raison du virement.",
+    'inp-amount': "Montant en F CFP, sans virgule. Pour un achat en plusieurs fois, saisissez le total.",
+    'inp-label': "Ce que vous avez acheté ou reçu (ex. Carrefour, Salaire). Les libellés déjà utilisés sont proposés.",
+    'inp-category': "Le rangement de l'opération : il sert aux statistiques et aux budgets.",
+    'inp-account-name': "Le compte concerné : l'argent sort de ce compte, ou y entre.",
+    'inp-date': "Date de l'opération (aujourd'hui par défaut).",
+    'inp-debit': "Carte à débit différé : date à laquelle la banque prélève cet achat sur votre compte.",
+    'inp-inst': "Payer en plusieurs fois : le montant est partagé en paiements égaux, un par mois.",
+    'inp-comment': "Note facultative pour vous rappeler de quoi il s'agit.",
+    'btn-install-app': "Ajouter l'application sur l'écran d'accueil de cet appareil, pour l'ouvrir comme une application.",
+    'cfg-dark-mode': "Passer de l'affichage sombre à l'affichage clair, et inversement.",
+    'btn-bg-photo': "Choisir une photo comme fond de l'application (elle reste sur cet appareil).",
+    'btn-bg-photo-remove': "Retirer la photo de fond.",
+    'bg-visibility': "Rendre la photo de fond plus ou moins visible.",
+    'card-visibility': "Rendre le cadre coloré du solde total plus ou moins visible.",
+    'cfg-ask-connect': "Proposer de se connecter à Google Drive à chaque ouverture de l'application.",
+    'cfg-help-icons': "Afficher ou masquer les petits boutons « i » qui expliquent les chiffres.",
+    'btn-tips': "Activer l'aide au survol : une bulle expliquera chaque bouton quand vous passerez la souris dessus.",
+    'cfg-tips': "Activer ou désactiver ces bulles d'aide qui expliquent chaque bouton quand on passe la souris dessus (comme le bouton 💡 en haut de l'écran).",
+    'cfg-privacy-start': "Ouvrir l'application avec les montants masqués.",
+    'cfg-new-account': "Écrivez le nom du compte à créer (ex. Courant, Épargne, Carte bleu).",
+    'btn-add-account': "Créer le compte. Il démarre à 0 F : saisissez ensuite un revenu « Solde de départ » pour partir de votre vrai solde.",
+    'cfg-card-account': "Choisir la carte à débit différé à régler.",
+    'cfg-card-cycle': "Jour du mois où la période de la carte s'arrête et où le compteur repart à zéro (jour d'arrêté).",
+    'cfg-card-debit': "Jour où la banque prélève la carte, s'il est différent du jour d'arrêté.",
+    'cfg-card-limit': "Montant maximum de paiements par carte sur 30 jours : sert à calculer le plafond restant.",
+    'cfg-card-auto': "Faire passer automatiquement le total des achats de la carte, depuis le compte de votre choix, quelques jours après l'arrêté.",
+    'cfg-card-auto-account': "Compte qui sera débité pour régler la carte.",
+    'cfg-card-auto-delay': "Nombre de jours après le jour d'arrêté où le virement a lieu (0 = le jour même).",
+    'btn-save-card-cfg': "Enregistrer ces réglages de carte.",
+    'btn-manage-cats': "Créer, renommer ou supprimer des catégories et des sous-catégories.",
+    'btn-save-budgets': "Enregistrer les budgets mensuels saisis pour chaque catégorie.",
+    'btn-save-alerts': "Enregistrer les seuils d'alerte : un compte sous son seuil est signalé.",
+    'btn-force-upload': "Envoyer tout de suite toutes vos données vers Drive.",
+    'btn-force-download': "Remplacer les données de cet appareil par celles de Drive (une confirmation est demandée).",
+    'btn-open-paste-import': "Coller des opérations copiées sur le site de votre banque pour les ajouter d'un coup.",
+    'cfg-export-account': "Choisir le compte à exporter (ou tous).",
+    'btn-export-csv': "Télécharger les opérations dans un fichier que lit un tableur (Excel…).",
+    'btn-backup-download': "Télécharger une copie de toutes vos données dans un fichier.",
+    'btn-backup-restore': "Remplacer vos données par celles d'un fichier de sauvegarde (une copie est faite avant).",
+    'btn-backup-dir-allow': "Autoriser de nouveau l'application à écrire dans le dossier de sauvegarde.",
+    'btn-backup-dir': "Choisir le dossier où l'application dépose automatiquement une copie de secours.",
+    'btn-backup-dir-clear': "Ne plus utiliser de dossier de sauvegarde.",
+    'cfg-pwd-new': "Choisissez un mot de passe pour verrouiller l'application.",
+    'cfg-pwd-confirm': "Retapez le même mot de passe pour le confirmer.",
+    'btn-pwd-set': "Enregistrer le mot de passe. Il verrouille l'écran mais ne chiffre pas les données.",
+    'btn-pwd-remove': "Supprimer le mot de passe : l'application s'ouvrira sans.",
+    'btn-check-update': "Chercher une nouvelle version de l'application.",
+    'btn-logout': "Se déconnecter de Google Drive sur cet appareil.",
+    'btn-reset': "Effacer toutes les données de cet appareil. Attention : c'est définitif.",
+    'btn-print-scheduled': "Imprimer, ou enregistrer en PDF, la liste des opérations programmées.",
+    'btn-add-scheduled': "Créer une opération programmée : loyer, salaire, abonnement…",
+    'sch-label': "Nom de l'opération (ex. Loyer, Salaire).",
+    'sch-amount': "Montant en F CFP, sans virgule.",
+    'sch-type': "Dépense, revenu, ou virement entre deux comptes.",
+    'sch-account': "Compte concerné (pour un virement : celui qui donne l'argent).",
+    'sch-dest': "Compte qui reçoit l'argent du virement.",
+    'sch-category': "Le rangement de l'opération pour les statistiques et les budgets.",
+    'sch-freq': "Tous les combien de temps l'opération revient : mensuelle, trimestrielle, annuelle, une seule fois…",
+    'sch-next': "Date de la prochaine échéance.",
+    'sch-apply': "Choisir si le changement vaut à partir de cette date, aussi pour le passé, ou seulement pour cette échéance.",
+    'sch-end': "Date de fin facultative : après elle, l'opération ne compte plus.",
+    'sch-comment': "Note facultative.",
+    'btn-cancel-scheduled': "Fermer sans enregistrer.",
+    's-close': "Fermer la recherche.",
+    's-query': "Taper un mot, un montant ou un mois : les mots peuvent être dans n'importe quel ordre.",
+    's-period': "Limiter la recherche à une période.",
+    's-account': "Limiter la recherche à un compte.",
+    's-type': "Chercher seulement des dépenses ou seulement des revenus.",
+    's-pointed': "Chercher seulement les opérations pointées, ou seulement les non pointées.",
+    's-cancel': "Fermer la recherche.",
+    's-print': "Imprimer, ou enregistrer en PDF, les résultats.",
+    'edit-op-date': "Date de l'opération.",
+    'edit-op-amount': "Montant en F CFP, sans virgule.",
+    'edit-op-label': "Ce que vous avez acheté ou reçu.",
+    'edit-op-type': "Dépense, revenu, ou virement entre deux comptes.",
+    'edit-op-category': "Le rangement de l'opération pour les statistiques et les budgets.",
+    'edit-op-account': "Le compte concerné (pour un virement : celui qui donne l'argent).",
+    'edit-op-dest': "Compte qui reçoit l'argent du virement.",
+    'edit-op-debit': "Carte à débit différé : date à laquelle la banque prélève cet achat.",
+    'edit-op-comment': "Note facultative.",
+    'edit-op-confirm': "Enregistrer les changements.",
+    'edit-op-delete': "Supprimer cette opération.",
+    'edit-op-cancel': "Fermer sans rien changer.",
+    'budget-amount': "Budget carte prévu pour ce mois seulement, en F CFP.",
+    'budget-save': "Enregistrer le budget de ce mois. Les autres mois ne changent pas.",
+    'budget-cancel': "Fermer sans rien changer.",
+    'modal-passer-date': "Date à laquelle l'échéance est passée.",
+    'modal-passer-amount': "Montant réel de cette échéance, si différent du montant prévu.",
+    'modal-passer-occ': "Quelle échéance transformer en opération réelle.",
+    'modal-passer-already': "Cochez si cette opération est déjà saisie : rien n'est créé en double.",
+    'modal-passer-type': "Dépense, revenu ou virement.",
+    'modal-passer-comment': "Note facultative.",
+    'modal-passer-confirm': "Créer l'opération réelle et passer à l'échéance suivante.",
+    'modal-passer-cancel': "Fermer sans rien changer.",
+    'paste-input': "Collez ici les opérations copiées sur le site de votre banque.",
+    'paste-skip-rows': "Nombre de lignes du haut à ignorer (titres, en-têtes).",
+    'btn-paste-add': "Ajouter un autre collage avant d'analyser.",
+    'btn-paste-parse': "Analyser ce qui est collé.",
+    'btn-paste-cancel': "Fermer sans importer.",
+    'bank-account': "Compte sur lequel ces opérations seront ajoutées.",
+    'bank-rule': "Retenir le jour d'arrêté et de prélèvement de la banque pour les prochains achats de la carte.",
+    'bank-back': "Revenir à l'étape précédente.",
+    'bank-import': "Valider : les opérations reconnues sont ajoutées.",
+    'paste-account': "Compte sur lequel ces opérations seront ajoutées.",
+    'paste-category': "Catégorie donnée à toutes les lignes (modifiable ligne par ligne à l'étape suivante).",
+    'btn-paste-back': "Revenir à l'étape précédente.",
+    'btn-paste-next': "Passer à la revue des opérations.",
+    'btn-paste-back2': "Revenir à l'étape précédente.",
+    'btn-paste-import': "Ajouter ces opérations à vos comptes.",
+    'btn-import-validate': "Valider l'import.",
+    'btn-import-cancel': "Annuler l'import.",
+    'btn-scope-all': "Le changement vaut pour cette échéance et toutes les suivantes.",
+    'btn-scope-one': "Le changement vaut pour cette échéance seulement.",
+    'btn-scope-cancel': "Fermer sans rien changer.",
+    'btn-help-close': "Fermer l'aide.",
+    'btn-connect-now': "Ouvrir la fenêtre de connexion Google.",
+    'btn-connect-skip': "Continuer sans connexion : tout reste sur cet appareil.",
+    'chk-no-ask': "Ne plus proposer la connexion à l'ouverture (modifiable dans Paramètres).",
+    'cat-close': "Fermer cette fenêtre.",
+    'cat-apply-all': "Appliquer toutes les catégories proposées sûres d'un seul coup (vous pouvez annuler).",
+    'cat-manage': "Créer, renommer ou supprimer des catégories.",
+    'cm-close': "Fermer cette fenêtre.",
+    'cm-search': "Chercher une catégorie par son nom.",
+    'cm-new': "Créer une nouvelle catégorie.",
+    'ce-name': "Nom de la catégorie.",
+    'ce-icon': "Un pictogramme (emoji) pour reconnaître la catégorie d'un coup d'œil.",
+    'ce-target': "Où placer les opérations de la catégorie supprimée ou fusionnée.",
+    'ce-cancel': "Fermer sans rien changer.",
+    'ce-ok': "Valider ce changement.",
+    'info-close': "Fermer l'explication.",
+    'info-go': "Aller à l'écran concerné.",
+    'info-ok': "Fermer l'explication.",
+    'confirm-ok': "Confirmer et continuer.",
+    'confirm-new': "Choisir cette autre possibilité.",
+    'confirm-cancel': "Revenir sans rien enregistrer.",
+    'print-close': "Fermer le centre d'impression.",
+    'print-type': "Choisir le document : relevé de compte, de carte, soldes, bilan, échéances, projection, feuille de pointage…",
+    'print-account': "Compte à imprimer.",
+    'print-period': "Un mois, ou une période entre deux dates.",
+    'print-month': "Mois à imprimer.",
+    'print-from': "Première date de la période.",
+    'print-to': "Dernière date de la période.",
+    'print-scope': "Comptes à inclure dans le document.",
+    'print-span': "Bilan d'un mois, ou d'une année entière.",
+    'print-report-month': "Mois du bilan.",
+    'print-year': "Année du bilan.",
+    'print-horizon': "Durée de la projection imprimée.",
+    'print-card': "Carte du relevé.",
+    'print-debit': "Prélèvement de la carte à imprimer.",
+    'print-date': "Date à laquelle les soldes sont calculés.",
+    'print-opt-comments': "Imprimer aussi les commentaires.",
+    'print-opt-categories': "Imprimer aussi les catégories.",
+    'print-opt-balance': "Imprimer le solde après chaque ligne.",
+    'print-opt-pointed': "Imprimer une case ✓ pour les opérations pointées.",
+    'print-opt-sub': "Détailler les sous-catégories.",
+    'print-opt-unpointed': "Imprimer seulement les opérations non pointées.",
+    'print-order': "Du plus ancien au plus récent, ou l'inverse.",
+    'print-cancel': "Fermer sans imprimer.",
+    'print-go': "Imprimer, ou enregistrer en PDF (choisissez « Enregistrer au format PDF » dans la fenêtre d'impression).",
+  },
+  actions: {
+    edit: "Ouvrir cette opération pour la modifier ou la supprimer.",
+    tab: "Ouvrir l'écran qui montre la suite de cette liste.",
+    point: "Pointer : marquer l'opération comme vérifiée sur votre relevé de banque.",
+    more: "Afficher la suite de la liste.",
+    'account-rename': "Renommer ce compte.",
+    'account-delete': "Supprimer ce compte et toutes ses opérations (définitif).",
+    pass: "Passer : transformer cette échéance en vraie opération ce mois-ci, en changeant le montant si besoin.",
+    'sched-edit': "Modifier cette opération programmée.",
+    'sched-delete': "Supprimer cette opération programmée, ou l'arrêter en gardant le passé.",
+    'budget-edit': "Changer le budget carte de ce mois seulement.",
+  },
+  rules: [
+    ['[data-tab="dashboard"]', "Comptes : vos soldes, le solde total et vos cartes."],
+    ['[data-tab="operations"]', "Opérations : toutes vos opérations, avec recherche et filtres."],
+    ['[data-tab="add-expense"]', "Saisie opération : enregistrer une dépense, un revenu ou un virement."],
+    ['[data-tab="scheduled"]', "Programmées : les opérations qui reviennent chaque mois (loyer, salaire…)."],
+    ['[data-tab="settings"]', "Paramètres : comptes, carte, catégories, sauvegardes, mot de passe, apparence."],
+    ['#form-expense button[type="submit"]', "Enregistrer cette opération."],
+    ['#form-transfer button[type="submit"]', "Faire le virement : le compte source est débité, le compte destination crédité."],
+    ['#form-scheduled button[type="submit"]', "Enregistrer cette opération programmée."],
+    ['#form-expense .seg-btn[data-type="debit"]', "Dépense : de l'argent qui sort."],
+    ['#form-expense .seg-btn[data-type="credit"]', "Revenu : de l'argent qui entre."],
+    ['[data-cat-scope]', "Choisir la période des opérations à classer."],
+    ['#list-accounts .acc-row', "Voir les opérations de ce compte, mois par mois."],
+    ['#stat-categories .link-btn', "Créer, renommer ou supprimer des catégories et des sous-catégories."],
+    ['#proj-accounts .chip-btn', "Choisir tous les comptes d'un coup, ou seulement ceux du solde total."],
+    ['#proj-accounts input', "Cocher ou décocher ce compte dans la projection."],
+    ['#card-color', "Choisir une autre couleur pour le cadre du solde total."],
+    ['#cfg-budgets input', "Budget mensuel de cette catégorie, en F CFP : laissez vide pour ne pas en fixer."],
+    ['#cfg-alerts input', "Seuil d'alerte de ce compte : il est signalé quand son solde passe sous ce montant."],
+    ['#backup-list .act', "Remplacer vos données par cette copie de secours (une copie est faite juste avant)."],
+    ['.cfg-kind', "Type du compte : sert à le ranger sur l'écran Comptes. « Auto » le devine d'après son nom."],
+    ['.cfg-total-cb', "Cocher pour compter ce compte dans le solde total."],
+    ['#bg-choices .bg-choice', "Choisir ce fond pour l'application."],
+    ['#card-choices .bg-choice', "Choisir cette couleur pour le cadre du solde total."],
+    ['.toast-act', "Annuler ce qui vient d'être fait."],
+    ['.moved-op', "Modifier cet achat (sa date de prélèvement, par exemple)."],
+    ['#quick-suggest .chip', "Refaire cette opération habituelle : libellé, catégorie et montant sont déjà remplis."],
+    ['.info-btn', "Explication de ce chiffre ou de ce réglage, avec vos propres montants."],
+    ['.help-toggle', "Ouvrir ou fermer cette rubrique."],
+    ['.howto-go', "Fermer l'aide et aller directement à l'écran concerné."],
+    ['summary', "Ouvrir ou fermer cette partie."],
+    ['.info-x', "Fermer cette fenêtre."],
+  ],
+};
+// Explication d'un élément ('' s'il n'en a pas) : texte posé à la main, puis identifiant, action, règle ; un libellé qui entoure un champ prend celle du champ
+function tipFor(el) {
+  if (!el || el.nodeType !== 1) return '';
+  if (el.dataset && el.dataset.tip) return el.dataset.tip;
+  if (el.id && TIPS.ids[el.id]) return TIPS.ids[el.id];
+  if (el.dataset && el.dataset.action && TIPS.actions[el.dataset.action]) return TIPS.actions[el.dataset.action];
+  for (const [selector, text] of TIPS.rules) if (el.matches(selector)) return text;
+  if (el.tagName === 'LABEL') {
+    const field = el.control || (el.querySelector && el.querySelector('input:not([type="hidden"]), select, textarea'));
+    if (field && field !== el) return tipFor(field);
+  }
+  return '';
+}
+// Où poser la bulle : sous l'élément (au-dessus s'il n'y a pas la place), toujours entière dans l'écran
+function tipPosition(rect, size, view) {
+  const gap = 8, margin = 8;
+  let top = rect.bottom + gap;
+  if (top + size.h > view.h - margin) top = Math.max(margin, rect.top - size.h - gap);
+  const left = Math.min(Math.max(margin, rect.left + rect.width / 2 - size.w / 2), Math.max(margin, view.w - size.w - margin));
+  return { left, top };
+}
+// Texte de la bulle du bouton 💡 selon l'état de l'aide au survol
+function tipsButtonTip(on) {
+  return on ? "Aide au survol activée : passez la souris sur un bouton pour savoir à quoi il sert. Touchez pour la désactiver."
+    : "Activer l'aide au survol : une bulle expliquera chaque bouton quand vous passerez la souris dessus.";
+}
+(function initTips() {
+  let box = null, timer = null, current = null;
+  const button = document.getElementById('btn-tips'), check = document.getElementById('cfg-tips');
+  const isOn = () => document.body.classList.contains('tips-on');
+  const canHover = () => !!(window.matchMedia && window.matchMedia('(hover: hover)').matches);
+  const hide = () => {
+    clearTimeout(timer);
+    if (box) box.classList.remove('show');
+    if (current && current.dataset.oldTitle !== undefined) { current.setAttribute('title', current.dataset.oldTitle); delete current.dataset.oldTitle; }
+    current = null;
+  };
+  // allume ou éteint l'aide : classe du corps, bouton 💡, case des paramètres, mémoire de l'appareil
+  const setOn = (on, announce) => {
+    document.body.classList.toggle('tips-on', on);
+    if (button) { button.classList.toggle('on', on); button.setAttribute('aria-pressed', on ? 'true' : 'false'); button.dataset.tip = tipsButtonTip(on); }
+    if (check) check.checked = on;
+    try { localStorage.setItem('finances_tips', on ? '1' : '0'); } catch { /* ignoré */ }
+    hide();
+    if (announce) toast(on ? "💡 Aide au survol activée : passez la souris sur un bouton" : "Aide au survol désactivée", 3500);
+  };
+  const target = (node) => {
+    let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    for (let depth = 0; el && el !== document.body && depth < 6; el = el.parentElement, depth++) if (tipFor(el)) return el;
+    return null;
+  };
+  const show = (el, text) => {
+    if (!box) { box = document.createElement('div'); box.className = 'tip'; box.id = 'tip'; box.setAttribute('role', 'tooltip'); document.body.appendChild(box); }
+    box.textContent = text;
+    box.style.left = '0px'; box.style.top = '0px';
+    box.classList.add('show');
+    const size = { w: box.offsetWidth, h: box.offsetHeight }, pos = tipPosition(el.getBoundingClientRect(), size, { w: window.innerWidth, h: window.innerHeight });
+    box.style.left = pos.left + 'px'; box.style.top = pos.top + 'px';
+  };
+  // le bouton 💡 s'explique toujours (même éteint) ; les autres seulement quand l'aide est allumée
+  const arm = (el, delay) => {
+    if (el === current) return;
+    hide();
+    if (!el || !canHover() || (!isOn() && el !== button)) return;
+    current = el;
+    if (el.hasAttribute('title')) { el.dataset.oldTitle = el.getAttribute('title'); el.removeAttribute('title'); }   // pas deux bulles
+    const open = [...document.querySelectorAll('.modal:not(.hidden)')];
+    if (open.length && !open.some(m => m.contains(el))) return;                // une fenêtre est ouverte : pas d'aide pour ce qui est derrière
+    timer = setTimeout(() => { if (current === el) show(el, tipFor(el)); }, delay);
+  };
+  document.addEventListener('mouseover', (e) => arm(target(e.target), 450));
+  document.addEventListener('mouseout', (e) => { if (!current || !e.relatedTarget || !current.contains(e.relatedTarget)) { if (!e.relatedTarget || !target(e.relatedTarget)) hide(); } });
+  document.addEventListener('focusin', (e) => { if (e.target.matches && e.target.matches(':focus-visible')) arm(target(e.target), 200); });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('mousedown', hide, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  window.addEventListener('scroll', hide, true);
+  let on = false;
+  try { on = localStorage.getItem('finances_tips') === '1'; } catch { /* stockage indisponible : éteinte */ }
+  setOn(on, false);
+  if (button) button.addEventListener('click', () => setOn(!isOn(), true));
+  if (check) check.addEventListener('change', () => setOn(check.checked, true));
+})();
+
+// Aide › « Comment faire ? » : chaque guide a un bouton qui emmène à l'écran concerné
+function openSettingsPart(id) {
+  const field = document.getElementById(id), part = field && field.closest('details');
+  if (part) part.open = true;
+  setTimeout(() => { if (field) { field.scrollIntoView({ block: 'center' }); if (field.focus) field.focus({ preventScroll: true }); } }, 80);
+}
+const HOWTO_GO = {
+  account: () => { showTab('settings'); openSettingsPart('cfg-new-account'); },
+  entry: () => { showTab('add-expense'); document.getElementById('btn-mode-expense').click(); document.getElementById('inp-amount').focus({ preventScroll: true }); },
+  transfer: () => { showTab('add-expense'); document.getElementById('btn-mode-transfer').click(); document.getElementById('trf-amount').focus({ preventScroll: true }); },
+  settings: () => showTab('settings'),
+  scheduled: () => { showTab('scheduled'); document.getElementById('btn-add-scheduled').click(); },
+  card: () => { showTab('settings'); openSettingsPart('cfg-card-account'); },
+  search: () => { showTab('operations'); document.getElementById('filter-search').focus({ preventScroll: true }); },
+  safety: () => { showTab('settings'); openSettingsPart('btn-backup-download'); },
+};
+document.addEventListener('click', (e) => {
+  const go = e.target.closest && e.target.closest('.howto-go');
+  if (!go || !HOWTO_GO[go.dataset.go]) return;
+  document.getElementById('modal-help').classList.add('hidden');
+  HOWTO_GO[go.dataset.go]();
+});
+
 // ── EXPORT CSV ──────────────────────────────────────────────────────────────
 function populateExportAccount() {
   const names = getAccountNames();
