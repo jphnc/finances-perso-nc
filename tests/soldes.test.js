@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'comingFlows', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'comingFlows', 'helpTerms', 'helpMatches', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2744,4 +2744,18 @@ test('statistiques : le mois en cours compte en entier et la part à venir est c
   assert.deepEqual(seg.months[1].map(p => [p.cat, p.amount, p.coming]), [['Alimentation', 400, 300], ['Transport', 50, 50]]);
   assert.ok(A.flowSegmentTip(dec, seg.months[1][0]).lines.some(l => /^dont à venir : 300 F$/.test(l)));
   assert.deepEqual(A.flowSegmentTip(dec, 'in').lines, ['dont à venir : 900 F']);
+});
+
+test('recherche dans l’aide : sans accents ni pluriels, les petits mots d’une question sont ignorés', () => {
+  const A = load({ accounts: [], operations: [] });
+  assert.deepEqual(A.helpTerms('Comment faire un virement ?'), ['virement']);
+  assert.deepEqual(A.helpTerms('créer des comptes'), ['creer', 'compte']);
+  assert.deepEqual(A.helpTerms('   '), []);
+  assert.ok(A.helpMatches('Créer un compte', A.helpTerms('creer comptes')));
+  assert.ok(A.helpMatches('Mettre mes données en sécurité : mot de passe', A.helpTerms('mot de passe')));
+  assert.ok(!A.helpMatches('Créer un compte', A.helpTerms('virement')));
+  assert.ok(A.helpMatches('tout', A.helpTerms('')));
+  // les mots les plus courants trouvent au moins une rubrique de l'aide
+  const help = htmlPage.slice(htmlPage.indexOf('id="modal-help"'), htmlPage.indexOf('id="modal-connect"')).replace(/<[^>]+>/g, ' ');
+  for (const q of ['compte', 'virement', 'carte', 'budget', 'mot de passe', 'sauvegarde', 'programmée', 'imprimer']) assert.ok(A.helpMatches(help, A.helpTerms(q)), q);
 });

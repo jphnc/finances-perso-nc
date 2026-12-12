@@ -5718,7 +5718,35 @@ document.querySelectorAll('.help-toggle').forEach(button => button.addEventListe
   body.classList.toggle('hidden');
   button.querySelector('.help-arrow').textContent = body.classList.contains('hidden') ? '▶' : '▼';
 }));
+// Mots d'une question qu'on ignore (« comment faire un virement ? » cherche « virement »)
+function helpTerms(query) {
+  const empty = ['comment', 'faire', 'je', 'un', 'une', 'le', 'la', 'les', 'l', 'de', 'des', 'du', 'd', 'mon', 'ma', 'mes', 'pour', 'sur', 'dans', 'et', 'a', 'est', 'ce', 'que', 'puis', 'peut'];
+  const words = plainText(query).split(/[^a-z0-9]+/).filter(w => w && !empty.includes(w));
+  return words.map(w => (w.length > 3 ? w.replace(/[sx]$/, '') : w));                 // « comptes » trouve « compte »
+}
+function helpMatches(text, terms) {
+  const plain = plainText(text);
+  return terms.every(t => plain.includes(t));
+}
+// Filtre les rubriques de l'aide ; les premières réponses sont ouvertes quand il y en a peu
+function filterHelp() {
+  const terms = helpTerms(document.getElementById('help-search').value);
+  const sections = [...document.querySelectorAll('#modal-help .help-section')];
+  const found = sections.filter(s => helpMatches(s.textContent, terms));
+  for (const s of sections) {
+    const shown = found.includes(s);
+    const open = terms.length > 0 && shown && (found.length <= 3 || helpMatches(s.querySelector('.help-toggle').textContent, terms));
+    s.classList.toggle('hidden', !shown);
+    s.querySelector('.help-body').classList.toggle('hidden', !open);
+    s.querySelector('.help-arrow').textContent = open ? '▼' : '▶';
+  }
+  for (const title of document.querySelectorAll('#modal-help .help-group, #modal-help .help-intro:not(#help-none)')) title.classList.toggle('hidden', terms.length > 0);
+  document.getElementById('help-none').classList.toggle('hidden', found.length > 0);
+}
+document.getElementById('help-search').addEventListener('input', filterHelp);
 document.getElementById('btn-help').addEventListener('click', () => {
+  document.getElementById('help-search').value = '';         // l'aide s'ouvre toujours en entier
+  filterHelp();
   document.getElementById('modal-help').classList.remove('hidden');
 });
 document.getElementById('btn-help-close').addEventListener('click', () => {
@@ -5895,6 +5923,7 @@ const TIPS = {
     'btn-scope-one': "Le changement vaut pour cette échéance seulement.",
     'btn-scope-cancel': "Fermer sans rien changer.",
     'btn-help-close': "Fermer l'aide.",
+    'help-search': "Taper un mot (virement, carte, mot de passe…) pour trouver la bonne rubrique de l'aide.",
     'btn-connect-now': "Ouvrir la fenêtre de connexion Google.",
     'btn-connect-skip': "Continuer sans connexion : tout reste sur cet appareil.",
     'chk-no-ask': "Ne plus proposer la connexion à l'ouverture (modifiable dans Paramètres).",
