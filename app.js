@@ -1467,6 +1467,7 @@ function reconcileCards(todayStr = today()) {
     if (!auto || !auto.key || !auto.account || !/^\d{4}-\d{2}-\d{2}$/.test(auto.from || '')) continue;
     if (!appData.accounts.some(a => a.name === auto.account)) continue;
     const placeholders = settlementPlaceholders(card).sort((a, b) => String(a.id).localeCompare(String(b.id))), delay = settleDelay(auto);
+    const legacy = !auto.budget;       // réglages des versions 136 à 138 : l'application avait mis des mois en « exceptions » ; repris une seule fois
     // Budget : l'échéance programmée vers la carte reste prévue chaque mois, moins ce que les achats de la période en ont déjà
     // consommé (p.remaining[mois] = reste à prévoir). Période arrêtée : plus rien à prévoir, le règlement porte le total.
     const setBudget = (month, used, open, ours) => {
@@ -1475,7 +1476,7 @@ function reconcileCards(todayStr = today()) {
         if (!occursInMonth(p, month)) continue;
         const amount = Number(p.amount) || 0, take = Math.min(pool, amount), left = open ? amount - take : 0;
         pool -= take;
-        if (ours && (p.exceptions || []).includes(month)) { p.exceptions = p.exceptions.filter(m => m !== month); changed = true; }   // ancien réglage : mois « remplacé »
+        if (ours && legacy && (p.exceptions || []).includes(month)) { p.exceptions = p.exceptions.filter(m => m !== month); changed = true; }   // ancien réglage : mois « remplacé »
         const has = !!p.remaining && p.remaining[month] !== undefined;
         if (open && left === amount) {
           if (has) { p.remaining = { ...p.remaining }; delete p.remaining[month]; if (!Object.keys(p.remaining).length) delete p.remaining; changed = true; }
@@ -1520,6 +1521,7 @@ function reconcileCards(todayStr = today()) {
       note(date.slice(0, 7), total, open, ours);
     }
     for (const [month, u] of Object.entries(usage)) setBudget(month, u.used, u.open, u.ours);
+    if (legacy) { auto.budget = true; changed = true; }
   }
   return changed;
 }
@@ -1581,7 +1583,7 @@ async function activateCardSettlement(card, accountName, delay = 0) {
   const estimates = settlementPlaceholders(card, accountName).map(o => ({ id: o.id, exceptions: o.exceptions ? [...o.exceptions] : undefined, remaining: o.remaining ? { ...o.remaining } : undefined }));
   dropOps(o => !plan.legs.includes(o));
   const key = uid();
-  card.autoSettle = { account: accountName, key, from: plan.firstReset, delay };
+  card.autoSettle = { account: accountName, key, from: plan.firstReset, delay, budget: true };
   reconcileCards();
   saveLocal();
   renderAll();
@@ -7152,9 +7154,24 @@ function splitScheduled(template, fromStr, changes) {
   const next = { ...template, ...changes, id: uid(), date: fromStr, nextPayment: fromStr };
   const kept = (template.exceptions || []).filter(m => m >= fromStr.slice(0, 7));
   if (kept.length) next.exceptions = kept; else delete next.exceptions;
+  delete next.remaining;                    // budget carte : recalculé
   endBeforeMonth(template, fromStr);
   appData.operations.push(next);
   return next;
+}
+
+// Carte dont cette échéance programmée est le budget mensuel (règlement automatique actif), sinon null
+function budgetCardOf(template) {
+  if (!template || template.opType !== 'Programmee') return null;
+  return (appData.accounts || []).find(c => c.cardType === 'deferred' && c.autoSettle && c.autoSettle.account === template.account
+    && (transferTarget(template) === c.name || template.virementDest === c.name)) || null;
+}
+// Changer un seul mois d'une échéance mensuelle : elle est coupée en trois (avant, ce mois-là, après) ; renvoie le morceau du mois
+function isolateMonth(template, occurrenceDate) {
+  const base = template.nextPayment || template.date;
+  const middle = occurrenceDate.slice(0, 7) > base.slice(0, 7) ? splitScheduled(template, occurrenceDate, {}) : template;
+  splitScheduled(middle, addMonthsClamped(occurrenceDate, 1), {});
+  return middle;
 }
 
 // Total moyen par mois des échéances en cours (revenus et charges) ; virements entre comptes, ponctuelles, échéances terminées ou
@@ -7326,7 +7343,12 @@ window.editScheduled = function(id) {
   document.getElementById('sch-next').value = next || op.nextPayment || op.date;
   wrap.dataset.shownDate = document.getElementById('sch-next').value;
   const apply = document.getElementById('sch-apply');
-  document.getElementById('sch-apply-wrap').classList.toggle('hidden', !countedOccurrences(op, today()).length);
+  // budget de la carte : on peut ne changer que l'échéance affichée (les autres mois gardent leur montant)
+  const budget = !!next && !!budgetCardOf(op) && (op.detail || 'mensuelle') === 'mensuelle';
+  const oneOption = apply.querySelector('option[value="one"]');
+  if (oneOption) oneOption.remove();
+  if (budget) apply.insertAdjacentHTML('beforeend', '<option value="one">Seulement cette échéance (les autres mois ne changent pas)</option>');
+  document.getElementById('sch-apply-wrap').classList.toggle('hidden', !countedOccurrences(op, today()).length && !budget);
   apply.querySelector('option[value="future"]').disabled = !next;
   apply.value = next ? 'future' : 'all';
   document.getElementById('sch-end').value = op.endDate || '';
@@ -7430,6 +7452,8 @@ document.getElementById('form-scheduled').addEventListener('submit', async (e) =
   const counted = original ? countedOccurrences(original, today()) : [];
   // « à partir de la date » : le passé reste tel quel ; sinon la modification vaut aussi pour les échéances passées
   const future = counted.length > 0 && document.getElementById('sch-apply').value === 'future';
+  const one = !!original && document.getElementById('sch-apply').value === 'one' && !!budgetCardOf(original);   // budget de la carte : cette échéance seulement
+  let oneDate = '';
   if (future) {
     const last = counted[counted.length - 1];
     if (nextDate !== last && monthIndexOf(nextDate) <= monthIndexOf(last)) {
@@ -7442,7 +7466,7 @@ document.getElementById('form-scheduled').addEventListener('submit', async (e) =
 
   // garde-fou : l'application compte chaque échéance depuis la date de départ, y compris dans le passé.
   // On prévient quand une NOUVELLE date de départ (ou une date modifiée) fait entrer plusieurs mois passés d'un coup.
-  if (!future && (!original || (original.nextPayment || original.date) !== startDate)) {
+  if (!future && !one && (!original || (original.nextPayment || original.date) !== startDate)) {
     const past = countPastOccurrences(freq, startDate, endDate, today());
     if (past >= 2) {
       const total = past * amount * (typeVal === 'credit' ? 1 : -1);
@@ -7464,7 +7488,15 @@ document.getElementById('form-scheduled').addEventListener('submit', async (e) =
         category: document.getElementById('sch-category').value, detail: freq, opType: 'Programmee', endDate };
   fields.comment = cleanComment(document.getElementById('sch-comment').value);
   let target;
-  if (future) {
+  if (one) {
+    // le mois de la date choisie, au jour habituel de l'échéance ; coupée en trois : avant, ce mois-là, après
+    if (nextDate.slice(0, 7) < wrap.dataset.shownDate.slice(0, 7)) { toast('⚠️ Choisissez une échéance à venir : les mois passés ne changent pas', 6000); return; }
+    const baseDate = original.nextPayment || original.date;
+    const gap = (+nextDate.slice(0, 4) - +baseDate.slice(0, 4)) * 12 + (+nextDate.slice(5, 7) - +baseDate.slice(5, 7));
+    oneDate = addMonthsClamped(baseDate, Math.max(0, gap));
+    target = isolateMonth(original, oneDate);
+    Object.assign(target, fields, { endDate: target.endDate, detail: 'mensuelle', date: target.date, nextPayment: target.nextPayment });
+  } else if (future) {
     target = splitScheduled(original, nextDate, fields);
   } else if (original) {
     // relue ici : une synchronisation a pu passer pendant la question
@@ -7477,7 +7509,8 @@ document.getElementById('form-scheduled').addEventListener('submit', async (e) =
   saveLocal();
   renderAll();
   closeScheduledForm();
-  toast(future ? `✅ Modifié à partir du ${formatDate(nextDate)} : le passé ne change pas`
+  toast(one ? `✅ Modifié pour l’échéance du ${formatDate(oneDate)} seulement`
+    : future ? `✅ Modifié à partir du ${formatDate(nextDate)} : le passé ne change pas`
     : original ? '✅ Opération programmée modifiée' : '✅ Opération programmée enregistrée', 4000);
 });
 
@@ -8257,6 +8290,19 @@ document.getElementById('btn-scope-one').addEventListener('click', () => {
   document.getElementById('modal-edit-scope').classList.add('hidden');
   const op = appData.operations.find(o => o.id === _editOpId);
   if (!op) return;
+
+  // Budget de la carte : un seul mois se change en coupant l'échéance en trois, pour que les achats du mois s'en déduisent toujours
+  if (budgetCardOf(op) && (op.detail || 'mensuelle') === 'mensuelle') {
+    const middle = isolateMonth(op, _editOpDate);
+    saveLocal();
+    renderAll();
+    _editOpId = middle.id;
+    _editOpDate = middle.nextPayment || middle.date;
+    openEditModal(middle);
+    document.getElementById('edit-op-date').value = _editOpDate;
+    toast('Ce mois seulement : le budget des autres mois ne change pas', 5000);
+    return;
+  }
 
   // Créer une copie modifiable pour cette occurrence
   const newOp = {

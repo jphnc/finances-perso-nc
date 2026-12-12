@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2092,7 +2092,7 @@ const reglement = (today = '2026-12-12', extra, delay = 0) => {
   const data = carteReglement();
   if (extra) extra(data);
   const A = loadAt(data, today + 'T10:00:00'), card = A.getData().accounts[1];
-  card.autoSettle = { account: 'courant', key: 'k1', from: A.firstSettlementReset(card, today, delay), ...(delay ? { delay } : {}) };
+  card.autoSettle = { account: 'courant', key: 'k1', from: A.firstSettlementReset(card, today, delay), budget: true, ...(delay ? { delay } : {}) };
   return A;
 };
 const legsOf = A => A.getData().operations.filter(o => o.auto).sort((a, b) => a.id.localeCompare(b.id));
@@ -2460,13 +2460,19 @@ test('budget carte : sans achat, le budget compte en entier ; l’ancien réglag
   // données de la v137 : le mois du règlement avait été mis dans « exceptions » par l'application
   const B = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000)]);
   B.reconcileCards('2026-12-12');
-  const bProg = B.getData().operations.find(o => o.id === 'budget');
-  bProg.remaining = undefined; delete bProg.remaining;
+  const bProg = B.getData().operations.find(o => o.id === 'budget'), bCard = B.getData().accounts[1];
+  delete bProg.remaining;
+  delete bCard.autoSettle.budget;                                                          // réglage d'avant la v139
   bProg.exceptions.push('2026-12');
   assert.equal(prevu(B, '2026-12'), 0);
-  B.reconcileCards('2026-12-12');
+  assert.equal(B.reconcileCards('2026-12-12'), true);
   assert.ok(!bProg.exceptions.includes('2026-12'));
+  assert.equal(bCard.autoSettle.budget, true);                                             // repris une seule fois
   assert.equal(prevu(B, '2026-12'), 60000);
+  bProg.exceptions.push('2026-12');                                                        // exception posée ensuite par l'utilisateur : elle reste
+  B.reconcileCards('2026-12-12');
+  assert.ok(bProg.exceptions.includes('2026-12'));
+  assert.equal(prevu(B, '2026-12'), 0);
 });
 
 test('budget carte : plusieurs budgets vers la carte, l’arrêt du règlement, les données extérieures et le calcul des soldes', () => {
@@ -2487,4 +2493,26 @@ test('budget carte : plusieurs budgets vers la carte, l’arrêt du règlement, 
     { id: 'p3', account: 'c', date: '2026-12-12', type: 'debit', amount: 1, remaining: 'texte' }] };
   A.cleanData(data);
   assert.deepEqual(data.operations.map(o => o.remaining), [{ '2026-12': 25000 }, undefined, undefined]);
+});
+
+test('budget carte : changer un seul mois coupe l’échéance en trois, les achats du mois restent déduits', () => {
+  const A = avecBudget('2026-12-12', 0, 100000, [achat('x1', '2026-12-05', 40000), achat('x2', '2027-01-05', 30000)]);
+  const tout = A.getData().operations.find(o => o.id === 'budget');
+  assert.equal(A.budgetCardOf(tout).name, 'carte');
+  assert.equal(A.budgetCardOf(op({ id: 'autre', opType: 'Programmee', account: 'courant', date: '2026-07-01', type: 'debit', amount: 5, label: 'loyer' })), null);
+  assert.equal(A.budgetCardOf(A.getData().operations.find(o => o.id === 'x1')), null);
+  const milieu = A.isolateMonth(tout, '2027-01-26');
+  assert.notEqual(milieu.id, 'budget');
+  milieu.amount = 150000;
+  A.reconcileCards('2026-12-12');
+  const parts = A.getData().operations.filter(o => o.opType === 'Programmee').sort((a, b) => (a.nextPayment || a.date).localeCompare(b.nextPayment || b.date));
+  assert.deepEqual(parts.map(o => [o.nextPayment, o.endDate, o.amount]), [['2026-07-27', '2026-12-31', 100000], ['2027-01-26', '2027-01-31', 150000], ['2027-02-26', undefined, 100000]]);
+  const prevuTotal = (y, m) => parts.reduce((s, o) => s + A.scheduledOpsInMonth(y, m, 'courant', [o]).reduce((t, x) => t + x.amount, 0), 0);
+  assert.deepEqual([[2026, 11], [2027, 0], [2027, 1], [2027, 2]].map(([y, m]) => prevuTotal(y, m)), [60000, 120000, 100000, 100000]);   // janvier : 150 000 − 30 000 d'achats
+  assert.equal(A.reconcileCards('2026-12-12'), false);
+  // premier mois de l'échéance : seulement deux morceaux
+  const B = avecBudget('2026-12-12', 0, 100000, []);
+  const debut = B.isolateMonth(B.getData().operations.find(o => o.id === 'budget'), '2026-07-26');
+  assert.equal(debut.id, 'budget');
+  assert.deepEqual(B.getData().operations.filter(o => o.opType === 'Programmee').map(o => [o.nextPayment, o.endDate]).sort(), [['2026-07-27', '2026-07-31'], ['2026-08-26', undefined]]);
 });
