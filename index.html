@@ -185,11 +185,7 @@
             <button id="btn-stats-next" class="icon-btn nav-arrow" aria-label="Mois suivant">▶</button>
           </div>
         </div>
-        <div style="margin-bottom:10px">
-          <select id="stats-account" style="width:100%;padding:8px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:0.85rem;background:var(--bg);color:var(--text)">
-            <option value="">Tous les comptes</option>
-          </select>
-        </div>
+        <fieldset id="stats-accounts" class="acc-checks"></fieldset>
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <div class="stat-card" style="background:var(--card);border-radius:12px;padding:12px 16px;flex:1;box-shadow:var(--shadow)">
             <div style="font-size:0.76rem;color:var(--muted);margin-bottom:4px">REVENUS</div>
@@ -206,7 +202,8 @@
         </div>
         <div id="stat-compare" class="stat-compare"></div>
         <div class="flow-card">
-          <div class="flow-title"><span>Revenus et dépenses · 12 mois<button type="button" class="info-btn" data-help="flux-12-mois" aria-label="Aide" aria-haspopup="dialog">i</button></span> <span class="legend"><i style="background:#43a047"></i>revenus <i style="background:#e53935"></i>dépenses</span></div>
+          <div class="flow-title"><span>Revenus et dépenses · 12 mois<button type="button" class="info-btn" data-help="flux-12-mois" aria-label="Aide" aria-haspopup="dialog">i</button></span> </div>
+          <div id="flow-legend" class="flow-legend"></div>
           <div id="flow-chart" style="overflow-x:auto"></div>
           <div id="flow-avg" class="flow-avg"></div>
         </div>

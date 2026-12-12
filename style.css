@@ -984,6 +984,10 @@ body.dark-mode .avatar.kind-carte { background: rgba(255, 167, 38, 0.2); }
 .cat-meta { margin-top: 2px; font-size: 0.72rem; color: var(--muted); }
 .flow-card { margin: 4px 0 12px; }
 .flow-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); }
+.flow-legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0 0 6px; font-size: 0.72rem; font-weight: 600; }
+.flow-legend i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; }
+#flow-chart [data-seg] { cursor: default; }
+#flow-chart [data-seg]:hover { opacity: 1; stroke: var(--text); stroke-width: 0.8; }
 .flow-title .legend { display: inline-flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .flow-title .legend i { display: inline-block; width: 9px; height: 9px; margin-left: 6px; border-radius: 2px; }
 .flow-avg { margin-top: 4px; font-size: 0.8rem; line-height: 1.6; }

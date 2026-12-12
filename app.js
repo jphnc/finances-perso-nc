@@ -2550,13 +2550,13 @@ function populateAccountFilters() {
   // On mémorise les choix en cours : reconstruire les listes les remettait à « Tous / premier compte »
   // à chaque enregistrement ou synchronisation (la liste affichée et le filtre ne correspondaient plus).
   const prev = {};
-  for (const id of ['filter-account', 'wealth-account', 'stats-account', 'inp-account-name']) prev[id] = document.getElementById(id).value;
+  for (const id of ['filter-account', 'wealth-account', 'inp-account-name']) prev[id] = document.getElementById(id).value;
   document.getElementById('filter-account').innerHTML = allOpt + opts;
   const hasExcluded = names.some(n => !isAccountIncluded(n));
   const scopeOpts = allOpt + (hasExcluded ? '<option value="__total">Comptes du solde total</option>' : '') + opts;
   renderProjAccounts();
   document.getElementById('wealth-account').innerHTML = scopeOpts;
-  document.getElementById('stats-account').innerHTML = allOpt + opts;
+  renderStatsAccounts();
   document.getElementById('inp-account-name').innerHTML = opts || '<option value="courant">courant</option>';
   const restore = (id, v) => {
     const el = document.getElementById(id);
@@ -2564,7 +2564,6 @@ function populateAccountFilters() {
   };
   restore('filter-account', prev['filter-account']);
   restore('wealth-account', prev['wealth-account']);   // (le choix par défaut, « comptes du solde total », est celui du HTML)
-  restore('stats-account', prev['stats-account']);
   // compte de saisie : choix en cours, sinon le dernier compte utilisé
   restore('inp-account-name', prev['inp-account-name'] || localStorage.getItem('finances_last_account'));
 }
@@ -3739,7 +3738,7 @@ const HELP_TOPICS = {
   }),
 
   'revenus-depenses': () => {
-    const f = calcFlowSummary(fieldValue('stats-account'), ...statsRange(statsYear, statsMonth));
+    const f = calcFlowSummary(statsScope(), ...statsRange(statsYear, statsMonth));
     const label = new Date(statsYear, statsMonth, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
     return {
       title: '🧮 Revenus, dépenses et solde du mois',
@@ -3758,11 +3757,13 @@ const HELP_TOPICS = {
 
   'flux-12-mois': () => {
     const now = new Date();
-    const avg = averageCompleteMonths(calcMonthlyFlows(fieldValue('stats-account'), statsYear, statsMonth, 12), now.getFullYear(), now.getMonth());
+    const avg = averageCompleteMonths(calcMonthlyFlows(statsScope(), statsYear, statsMonth, 12), now.getFullYear(), now.getMonth());
     return {
       title: '📊 Revenus et dépenses sur 12 mois',
-      lead: 'Une barre verte (revenus) et une barre rouge (dépenses) par mois. Le mois affiché est surligné.',
+      lead: 'Par mois : une barre verte (revenus) et une barre de dépenses découpée par catégorie. Passez la souris sur un morceau pour voir la catégorie et son montant. Le mois affiché est surligné.',
       how: [
+        "Les cases « Comptes pris en compte » (au-dessus des chiffres) choisissent les comptes comptés dans toutes les statistiques.",
+        "Chaque couleur est une catégorie, toujours la même d'un mois à l'autre. Les plus petites sont réunies sous « Autres catégories » : la bulle en donne le détail.",
         'La moyenne ne porte que sur les mois complets : le mois en cours est exclu, ainsi que les mois sans aucune opération.',
         "Taux d'épargne = (revenus − dépenses) ÷ revenus. S'il est négatif, vous dépensez plus que vous ne gagnez.",
         'Les virements entre comptes ne sont pas comptés.',
@@ -5188,7 +5189,7 @@ function openPrintCenter(context) {
   // bilan et échéances : le compte de l'onglet d'où l'on vient ; projection : les comptes cochés
   byId('print-proj-accounts').innerHTML = accountChecksHtml(checkedAccounts(projSaved(), names));
   const scopes = [['', 'Tous les comptes'], ...(names.some(n => !isAccountIncluded(n)) ? [['__total', 'Comptes du solde total']] : []), ...names.map(n => [n, n])];
-  fillSelect(byId('print-scope'), scopes, type === 'bilan' ? byId('stats-account').value : '');
+  fillSelect(byId('print-scope'), scopes, type === 'bilan' && typeof statsScope() === 'string' ? statsScope() : '');
   byId('print-span').value = 'mois';
   fillReportPeriods(type === 'bilan' ? statsYear * 12 + statsMonth : monthIndexOf(today()));
   fillSelect(byId('print-horizon'), [[3, '3 mois'], [6, '6 mois'], [12, '1 an'], [24, '2 ans'], [60, '5 ans']], type === 'projection' ? byId('proj-horizon').value : 12);
@@ -5755,7 +5756,6 @@ const TIPS = {
     'wealth-day': "Choisir le jour du mois où le solde est lu : fin de mois ou un jour précis.",
     'btn-stats-prev': "Mois précédent.",
     'btn-stats-next': "Mois suivant.",
-    'stats-account': "Choisir le compte analysé (ou tous).",
     'proj-horizon': "Choisir la durée de la projection : de 6 mois à 5 ans.",
     'proj-cutday': "Jour du mois où le solde est lu. Laissez vide pour la fin de mois.",
     'btn-sort-ops': "Inverser l'ordre de la liste : du plus récent au plus ancien, ou l'inverse.",
@@ -5965,6 +5965,8 @@ const TIPS = {
     ['[data-cat-scope]', "Choisir la période des opérations à classer."],
     ['#list-accounts .acc-row', "Voir les opérations de ce compte, mois par mois."],
     ['#stat-categories .link-btn', "Créer, renommer ou supprimer des catégories et des sous-catégories."],
+    ['#stats-accounts .chip-btn', "Prendre en compte tous les comptes dans les statistiques, ou seulement ceux du solde total."],
+    ['#stats-accounts input', "Cocher ou décocher ce compte dans les statistiques."],
     ['#proj-accounts .chip-btn', "Choisir tous les comptes d'un coup, ou seulement ceux du solde total."],
     ['#proj-accounts input', "Cocher ou décocher ce compte dans la projection."],
     ['#card-color', "Choisir une autre couleur pour le cadre du solde total."],
@@ -6382,7 +6384,7 @@ async function writeBackupToDir() {
 // ── RÉINITIALISATION ─────────────────────────────────────────────────────────
 // Tout ce qui contient des données ou des noms de comptes ; les réglages d'apparence restent
 const DATA_KEYS = ['finances_data', 'finances_backups', 'finances_pwd', 'finances_driverev', 'finances_basesync', 'finances_pending', 'finances_lastdrive',
-  'finances_bank_cards', 'finances_last_account', 'finances_cat_skip', 'finances_proj_accounts', 'lastImportUndo', 'lastImportIds', 'userEmail', 'gToken', 'gTokenExp'];
+  'finances_bank_cards', 'finances_last_account', 'finances_cat_skip', 'finances_proj_accounts', 'finances_stats_accounts', 'lastImportUndo', 'lastImportIds', 'userEmail', 'gToken', 'gTokenExp'];
 function eraseDeviceData() {
   for (const key of DATA_KEYS) localStorage.removeItem(key);
   damagedData = null;
@@ -6423,9 +6425,9 @@ function scopeFromChecked(selected) {
   if (selected.length && selected.length === total.length && total.every(n => selected.includes(n))) return '__total';
   return selected;
 }
-function accountChecksHtml(selected) {
+function accountChecksHtml(selected, legend = 'Comptes à additionner') {
   const names = getAccountNames(), hasExcluded = names.some(n => !isAccountIncluded(n));
-  return `<legend>Comptes à additionner</legend>
+  return `<legend>${esc(legend)}</legend>
     <button type="button" class="chip-btn" data-pick="all">Tous</button>${hasExcluded ? '<button type="button" class="chip-btn" data-pick="total">Solde total</button>' : ''}`
     + names.map(n => `<label class="acc-check"><input type="checkbox" value="${esc(n)}"${selected.includes(n) ? ' checked' : ''}/> ${esc(n)}</label>`).join('');
 }
@@ -6621,14 +6623,16 @@ function removeAddedOps(ids) {
 // seule la jambe débit est comptée (une fois par virement), pour un compte ses deux jambes.
 function calcFlowSummary(accountFilter, fromStr, toStr) {
   const r = { income: 0, expense: 0, net: 0, byCategory: {}, expenses: [], transfers: {} };
+  const inScope = new Set(getScopeNames(accountFilter));
   const ops = [];
-  for (let m = monthIndexOf(fromStr); m <= monthIndexOf(toStr); m++) ops.push(...getMonthOps(accountFilter, Math.floor(m / 12), m % 12));
+  for (let m = monthIndexOf(fromStr); m <= monthIndexOf(toStr); m++) ops.push(...scopeMonthOps(accountFilter, Math.floor(m / 12), m % 12));
   for (const op of ops) {
     const day = balanceDate(op);
     if (day < fromStr || day > toStr || op.opType === 'Regularisation') continue;
     if (isTransferOp(op) || op.virementDest) {
+      // un virement entre deux comptes du périmètre est listé une fois (jambe débit) ; entrant d'un compte hors périmètre : jambe crédit
       const other = (/^\[(.+)\]$/.exec(op.label || '') || [])[1] || (op.type === 'debit' ? op.virementDest : null);
-      if (other && (op.type === 'debit' || accountFilter)) {
+      if (other && (op.type === 'debit' || !inScope.has(other))) {
         const key = op.type === 'credit' ? `${other} → ${op.account}` : `${op.account} → ${other}`;
         r.transfers[key] = (r.transfers[key] || 0) + op.amount;
       }
@@ -6646,6 +6650,38 @@ function calcFlowSummary(accountFilter, fromStr, toStr) {
   r.net = r.income - r.expense;
   return r;
 }
+// Opérations d'un mois pour un périmètre : '' = tous les comptes, '__total' ou une liste = ces comptes, sinon un compte
+function scopeMonthOps(scope, year, month) {
+  if (!scope) return getMonthOps('', year, month);
+  if (typeof scope === 'string' && scope !== '__total') return getMonthOps(scope, year, month);
+  return getScopeNames(scope).flatMap(name => getMonthOps(name, year, month));
+}
+
+// Comptes pris en compte dans les statistiques : cases à cocher, choix retenu sur cet appareil (comme pour la projection)
+let _statsSaved;
+function statsSaved() {
+  if (_statsSaved === undefined) {
+    try { _statsSaved = JSON.parse(localStorage.getItem('finances_stats_accounts')); } catch { _statsSaved = null; }
+  }
+  return _statsSaved;
+}
+// '' = tous les comptes, '__total' = ceux du solde total, sinon la liste cochée
+function statsScope() {
+  return scopeFromChecked(checkedAccounts(statsSaved(), getAccountNames()));
+}
+// Faut-il nommer le compte sur chaque ligne (plusieurs comptes pris en compte) ?
+function statsShowsAccount(scope) {
+  return getScopeNames(scope).length > 1;
+}
+function renderStatsAccounts() {
+  const box = document.getElementById('stats-accounts');
+  if (box) box.innerHTML = accountChecksHtml(checkedAccounts(statsSaved(), getAccountNames()), 'Comptes pris en compte');
+}
+function saveStatsAccounts(selected) {
+  _statsSaved = selected.length === getAccountNames().length ? null : selected;
+  try { localStorage.setItem('finances_stats_accounts', JSON.stringify(_statsSaved)); } catch { /* ignoré */ }
+  renderStats();
+}
 
 // Dates d'un mois pour les analyses : le mois en cours s'arrête à aujourd'hui, comme le bilan imprimé
 function statsRange(year, month) {
@@ -6659,9 +6695,28 @@ function calcMonthlyFlows(accountFilter, endYear, endMonth, count) {
   for (let i = count - 1; i >= 0; i--) {
     const d = new Date(endYear, endMonth - i, 1);
     const f = calcFlowSummary(accountFilter, ...statsRange(d.getFullYear(), d.getMonth()));
-    out.push({ year: d.getFullYear(), month: d.getMonth(), income: f.income, expense: f.expense, net: f.net });
+    out.push({ year: d.getFullYear(), month: d.getMonth(), income: f.income, expense: f.expense, net: f.net, byCategory: f.byCategory });
   }
   return out;
+}
+// Colonnes de dépenses découpées par catégorie : les catégories les plus importantes sur toute la période gardent leur propre morceau
+// (toujours dans le même ordre et la même couleur), les autres sont réunies en « Autres catégories » (avec leur détail pour la bulle).
+const OTHER_CATEGORIES = 'Autres catégories';
+function expenseSegments(flows, maxCats = 6) {
+  const totals = {};
+  for (const f of flows) for (const [cat, v] of Object.entries(f.byCategory || {})) totals[cat] = (totals[cat] || 0) + v;
+  const ordered = Object.keys(totals).sort((a, b) => totals[b] - totals[a] || a.localeCompare(b));
+  const shown = ordered.length > maxCats ? ordered.slice(0, maxCats - 1) : ordered;
+  const grouped = ordered.slice(shown.length);
+  const color = cat => (cat === OTHER_CATEGORIES ? '#90a4ae' : catColor(cat));
+  const months = flows.map(f => {
+    const segments = [];
+    for (const cat of shown) if ((f.byCategory || {})[cat] > 0) segments.push({ cat, amount: f.byCategory[cat], color: color(cat) });
+    const others = grouped.filter(cat => (f.byCategory || {})[cat] > 0).map(cat => [cat, f.byCategory[cat]]).sort((a, b) => b[1] - a[1]);
+    if (others.length) segments.push({ cat: OTHER_CATEGORIES, amount: others.reduce((sum, [, v]) => sum + v, 0), color: color(OTHER_CATEGORIES), others });
+    return segments;
+  });
+  return { legend: [...shown, ...(grouped.length ? [OTHER_CATEGORIES] : [])].map(cat => ({ cat, color: color(cat) })), months };
 }
 
 // Effet d'une opération sur un périmètre de comptes (ensemble de noms) : +montant (entrée), −montant (sortie),
@@ -6735,10 +6790,12 @@ function changeChip(cur, prev, upIsBad) {
 
 function renderStats() {
   const y = statsYear, m = statsMonth;
+  renderStatsAccounts();
   const label = new Date(y, m, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   document.getElementById('stats-month-label').textContent = label.charAt(0).toUpperCase() + label.slice(1);
 
-  const accFilter = document.getElementById('stats-account').value;
+  const accFilter = statsScope();
+  const noAccount = Array.isArray(accFilter) && !accFilter.length;      // aucune case cochée
   const range = (yy, mm) => { const k = `${yy}-${String(mm + 1).padStart(2, '0')}`; return [`${k}-01`, `${k}-31`]; };
   const cur = calcFlowSummary(accFilter, ...statsRange(y, m));
   // Mois précédent ; pour le mois en cours (incomplet), on le compare à la même période du mois précédent
@@ -6765,6 +6822,7 @@ function renderStats() {
   if (ce) parts.push(`dépenses ${ce}`);
   document.getElementById('stat-compare').innerHTML = parts.length
     ? `<span class="muted">par rapport à ${esc(prevName)} :</span> ${parts.join(' · ')}` : '';
+  if (noAccount) document.getElementById('stat-compare').innerHTML = '<span class="muted">Cochez au moins un compte pour voir les statistiques.</span>';
 
   // Dépenses par catégorie (les 8 premières), avec la part du total et la variation par rapport au mois précédent
   const sorted = Object.entries(cur.byCategory).sort((a, b) => b[1] - a[1]);
@@ -6815,7 +6873,7 @@ function renderStats() {
       <summary>Plus grosses dépenses (${biggest.length})</summary>
       <div class="tbl-wrap"><table class="op-table"><tbody>${biggest.map(o => `<tr>
         <td class="c-date">${o.date.slice(8, 10)}/${o.date.slice(5, 7)}</td>
-        <td class="c-label">${esc(o.label)}${accFilter ? '' : `<small class="c-card">${esc(o.account)}</small>`}</td>
+        <td class="c-label">${esc(o.label)}${statsShowsAccount(accFilter) ? `<small class="c-card">${esc(o.account)}</small>` : ''}</td>
         <td class="c-amt debit">-${fmt(o.amount)}</td></tr>`).join('')}</tbody></table></div>
     </details>` : '';
   const transfers = Object.entries(cur.transfers).sort((a, b) => b[1] - a[1]);
@@ -6834,12 +6892,13 @@ function renderStats() {
 function renderFlowChart() {
   const box = document.getElementById('flow-chart');
   if (!box) return;
-  const accFilter = document.getElementById('stats-account').value;
-  const flows = calcMonthlyFlows(accFilter, statsYear, statsMonth, 12);
+  hideChartTip();
+  const flows = calcMonthlyFlows(statsScope(), statsYear, statsMonth, 12);
+  const seg = expenseSegments(flows);
   const n = flows.length;
   const fmtK = v => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(v);
   const W = Math.max(300, Math.round(box.clientWidth) || 340);
-  const H = 200;
+  const H = 250;
   const pad = { top: 14, right: 10, bottom: 44, left: 62 };
   const cw = W - pad.left - pad.right;
   const ch = H - pad.top - pad.bottom;
@@ -6858,8 +6917,14 @@ function renderFlowChart() {
   const hl = `<rect x="${pad.left + (n - 1) * gap}" y="${pad.top}" width="${gap}" height="${ch}" fill="var(--primary)" opacity="0.08" rx="4"/>`;
   const bars = flows.map((f, i) => {
     const cx = pad.left + i * gap + gap / 2;
-    const bar = (v, x, col) => v > 0 ? `<rect x="${x}" y="${yScale(v)}" width="${bw}" height="${baseY - yScale(v)}" fill="${col}" rx="2" opacity="0.9"/>` : '';
-    return bar(f.income, cx - bw - 1, '#43a047') + bar(f.expense, cx + 1, '#e53935');
+    const income = f.income > 0 ? `<rect data-seg="${i}:in" x="${cx - bw - 1}" y="${yScale(f.income)}" width="${bw}" height="${baseY - yScale(f.income)}" fill="#81c784" rx="2" opacity="0.95"/>` : '';
+    let cum = 0;
+    const stack = seg.months[i].map((part, j) => {
+      const top = yScale(cum + part.amount), bottom = yScale(cum);
+      cum += part.amount;
+      return `<rect data-seg="${i}:${j}" x="${cx + 1}" y="${top}" width="${bw}" height="${Math.max(0.6, bottom - top)}" fill="${part.color}" stroke="var(--card)" stroke-width="0.4" opacity="0.95"/>`;
+    }).join('');
+    return income + stack;
   }).join('');
   const labels = flows.map((f, i) => {
     const cx = pad.left + i * gap + gap / 2;
@@ -6867,11 +6932,14 @@ function renderFlowChart() {
     const txt = d.toLocaleDateString('fr-FR', f.month === 0 || i === 0 ? { month: 'short', year: 'numeric' } : { month: 'short' });
     return `<text x="${cx}" y="${H - pad.bottom + 14}" text-anchor="end" font-size="10" fill="var(--muted)" transform="rotate(-45 ${cx} ${H - pad.bottom + 14})">${txt}</text>`;
   }).join('');
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;min-width:300px">
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;min-width:300px" role="img" aria-label="Revenus et dépenses par catégorie sur 12 mois : survolez un morceau pour voir son montant">
     ${grid}${hl}${bars}
     <line x1="${pad.left}" y1="${baseY}" x2="${W - pad.right}" y2="${baseY}" stroke="var(--text)" stroke-width="0.5" opacity="0.3"/>
     ${labels}
   </svg>`;
+  box._flow = { flows, seg };
+  const legend = document.getElementById('flow-legend');
+  if (legend) legend.innerHTML = '<span><i style="background:#81c784"></i>Revenus</span>' + seg.legend.map(l => `<span><i style="background:${l.color}"></i>${esc(String(l.cat).trim())}</span>`).join('');
 
   const now = new Date();
   const avg = averageCompleteMonths(flows, now.getFullYear(), now.getMonth());
@@ -6881,8 +6949,45 @@ function renderFlowChart() {
        solde <b class="${avg.net < 0 ? 'neg' : 'pos'}">${signedFmt(avg.net)}</b>${avg.rate !== null ? ` · épargne <b>${avg.rate} %</b> des revenus` : ''}`
     : '';
 }
+// Bulle d'un morceau de colonne : catégorie, mois, montant (et, pour « Autres catégories », ce qu'elles contiennent)
+function flowSegmentTip(flow, part) {
+  const month = monthTitle(flow.year, flow.month);
+  if (part === 'in') return { title: 'Revenus · ' + month, value: flow.income, lines: [] };
+  const pct = flow.expense ? Math.round((part.amount / flow.expense) * 100) : 0;
+  return { title: String(part.cat).trim() + ' · ' + month, value: part.amount,
+    lines: [pct + ' % des dépenses du mois', ...(part.others || []).slice(0, 6).map(([cat, v]) => String(cat).trim() + ' : ' + fmt(v)), ...((part.others || []).length > 6 ? ['…'] : [])] };
+}
 
-document.getElementById('stats-account').addEventListener('change', renderStats);
+document.getElementById('stats-accounts').addEventListener('change', (e) => saveStatsAccounts(readChecks(e.currentTarget)));
+document.getElementById('stats-accounts').addEventListener('click', (e) => {
+  const pick = e.target.closest && e.target.closest('[data-pick]');
+  if (!pick) return;
+  saveStatsAccounts(pickedAccounts(pick.dataset.pick));
+  renderStatsAccounts();
+});
+// Bulle des morceaux de colonnes (Revenus et dépenses · 12 mois) : au survol de la souris, ou au toucher
+(function initFlowTips() {
+  const box = document.getElementById('flow-chart');
+  if (!box) return;
+  const show = (e) => {
+    const el = e.target.closest && e.target.closest('[data-seg]');
+    const data = box._flow;
+    if (!el || !data) { hideChartTip(); return; }
+    const [i, j] = el.dataset.seg.split(':');
+    const flow = data.flows[+i], part = j === 'in' ? 'in' : data.seg.months[+i][+j];
+    const tip = document.getElementById('chart-tip'), t = part && flow && flowSegmentTip(flow, part);
+    if (!tip || !t) { hideChartTip(); return; }
+    tip.innerHTML = `<small>${esc(t.title)}</small><b class="pv">${fmt(t.value)}</b>${t.lines.map(l => `<small>${esc(l)}</small>`).join('')}`;
+    tip.classList.remove('hidden');
+    const pos = chartTipPosition(e.clientX, e.clientY, tip.offsetWidth, tip.offsetHeight, window.innerWidth, window.innerHeight);
+    tip.style.left = pos.left + 'px';
+    tip.style.top = pos.top + 'px';
+  };
+  box.addEventListener('pointermove', show);
+  box.addEventListener('pointerdown', show);
+  box.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideChartTip(); });
+  document.addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) hideChartTip(); }, true);
+})();
 document.getElementById('wealth-account').addEventListener('change', renderWealthChart);
 // Jour du mois où le solde est lu (graphique d'évolution) : « fin de mois » ou 1 à 30 ; le choix est mémorisé sur cet appareil
 (function initWealthDay() {

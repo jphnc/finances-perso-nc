@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText', 'occursInMonth', 'budgetHtml', 'autoSettleHtml', 'budgetCardOf', 'isolateMonth', 'cardBudgetOfMonth', 'budgetMonthHtml', 'setMonthBudget', 'tipFor', 'tipPosition', 'tipsButtonTip', 'scopeMonthOps', 'expenseSegments', 'statsSaved', 'statsScope', 'statsShowsAccount', 'flowSegmentTip', 'addMonthsClamped', 'splitInstallments', 'buildInstallmentOps', 'installmentText', 'laterInstallments', 'propagateInstallment', 'installmentSummary', 'cleanData',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -41,6 +41,8 @@ const signedFmt = v => (v > 0 ? '+' : '') + fmt(v);
 const fmtInt = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n);
 let dashboardBalanceDate = null;
 let _projSaved;
+let _statsSaved;
+const OTHER_CATEGORIES = 'Autres catégories';
 let _uid = 0;
 const uid = () => 'u' + (++_uid);
 let statsMonth = new Date().getMonth();
@@ -2634,4 +2636,92 @@ test('aide au survol : éteinte au départ, un bouton 💡 l’allume ; son text
   assert.match(htmlPage, /touchez le bouton <b>💡<\/b>/);
   assert.ok(A.TIPS.ids['btn-tips'] && A.TIPS.ids['cfg-tips']);
   assert.match(src, /localStorage\.getItem\('finances_tips'\) === '1'/);                   // éteinte tant qu'on ne l'a pas allumée
+});
+
+// ── Statistiques : plusieurs comptes, colonnes de dépenses par catégorie ──
+const statsData = () => ({
+  accounts: [{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'epargne', includeInTotal: false }],
+  operations: [
+    op({ id: '1', account: 'a', date: '2026-11-03', type: 'debit', amount: 100, label: 'courses', category: 'Alimentation' }),
+    op({ id: '2', account: 'b', date: '2026-11-05', type: 'debit', amount: 50, label: 'bus', category: 'Transport' }),
+    op({ id: '3', account: 'c', date: '2026-11-06', type: 'debit', amount: 30, label: 'cinéma', category: 'Loisirs' }),
+    op({ id: '4', account: 'c', date: '2026-11-07', type: 'credit', amount: 500, label: 'salaire', category: 'Revenus' }),
+    op({ id: '5', account: 'a', date: '2026-11-08', type: 'debit', amount: 40, label: '[b]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '6', account: 'b', date: '2026-11-08', type: 'credit', amount: 40, label: '[a]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '7', account: 'a', date: '2026-11-09', type: 'debit', amount: 20, label: '[c]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '8', account: 'c', date: '2026-11-09', type: 'credit', amount: 20, label: '[a]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '9', account: 'c', date: '2026-11-10', type: 'debit', amount: 10, label: '[b]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '10', account: 'b', date: '2026-11-10', type: 'credit', amount: 10, label: '[c]', category: 'Virement', opType: 'Virement' }),
+    op({ id: '11', account: 'epargne', date: '2026-11-11', type: 'debit', amount: 7, label: 'frais', category: 'Autre' }),
+  ],
+});
+
+test('statistiques : plusieurs comptes au choix, virements entre ces comptes ni revenus ni dépenses', () => {
+  const A = load(statsData());
+  const r = scope => A.calcFlowSummary(scope, '2026-11-01', '2026-11-30');
+  const tous = r('');
+  assert.deepEqual([tous.income, tous.expense], [500, 187]);
+  assert.deepEqual(tous.transfers, { 'a → b': 40, 'a → c': 20, 'c → b': 10 });
+  const ab = r(['a', 'b']);
+  assert.deepEqual([ab.income, ab.expense], [0, 150]);
+  assert.deepEqual(ab.byCategory, { Alimentation: 100, Transport: 50 });
+  assert.deepEqual(ab.transfers, { 'a → b': 40, 'a → c': 20, 'c → b': 10 });             // « c → b » entre de l'extérieur : listé une fois
+  const ac = r(['a', 'c']);
+  assert.deepEqual([ac.income, ac.expense], [500, 130]);
+  assert.deepEqual(ac.transfers, { 'a → b': 40, 'a → c': 20, 'c → b': 10 });
+  assert.deepEqual([r('a').income, r('a').expense], [0, 100]);                            // un seul compte : comme avant
+  assert.deepEqual(r(['a']), r('a'));
+  const total = r('__total');                                                              // comptes du solde total : sans l'épargne
+  assert.deepEqual([total.income, total.expense], [500, 180]);
+  const aucun = r([]);
+  assert.deepEqual([aucun.income, aucun.expense, aucun.transfers], [0, 0, {}]);
+  assert.equal(A.statsShowsAccount(['a', 'b']), true);
+  assert.equal(A.statsShowsAccount(['a']), false);
+  assert.equal(A.statsShowsAccount(''), true);
+});
+
+test('statistiques : le choix des comptes retient « tous » par défaut, ceux du solde total, ou la liste cochée', () => {
+  const A = load(statsData());
+  assert.equal(A.statsScope(), '');                                                        // rien de retenu : tous les comptes
+  assert.ok(A.accountChecksHtml(['a'], 'Comptes pris en compte').includes('<legend>Comptes pris en compte</legend>'));
+  assert.ok(A.accountChecksHtml(['a']).includes('<legend>Comptes à additionner</legend>'));
+  assert.equal(A.scopeFromChecked(['a', 'b', 'c']), '__total');
+  assert.deepEqual(A.scopeFromChecked(['a', 'b']), ['a', 'b']);
+});
+
+test('statistiques : chaque mois garde son détail par catégorie ; les plus petites sont réunies, toujours dans le même ordre', () => {
+  const d = { accounts: [{ name: 'a' }], operations: [] };
+  const mois = [['2026-09', { Alimentation: 300, Transport: 50, Loisirs: 20, Sante: 10, Telecom: 5, Logement: 90, Autre: 4 }], ['2026-10', { Alimentation: 100, Loisirs: 60 }], ['2026-11', {}]];
+  let id = 0;
+  for (const [m, cats] of mois) for (const [cat, amount] of Object.entries(cats)) d.operations.push(op({ id: String(++id), account: 'a', date: m + '-10', type: 'debit', amount, label: 'x' + id, category: cat }));
+  const A = loadAt(d, '2026-11-20T10:00:00');
+  const flows = A.calcMonthlyFlows('', 2026, 10, 3);
+  assert.deepEqual(flows.map(f => f.byCategory), mois.map(m => m[1]));
+  assert.deepEqual(flows.map(f => f.expense), [479, 160, 0]);
+  const seg = A.expenseSegments(flows, 4);
+  assert.deepEqual(seg.legend.map(l => l.cat), ['Alimentation', 'Logement', 'Loisirs', 'Autres catégories']);        // 3 catégories + « Autres »
+  assert.deepEqual(seg.months[0].map(p => [p.cat, p.amount]), [['Alimentation', 300], ['Logement', 90], ['Loisirs', 20], ['Autres catégories', 69]]);
+  assert.deepEqual(seg.months[0][3].others, [['Transport', 50], ['Sante', 10], ['Telecom', 5], ['Autre', 4]]);
+  assert.deepEqual(seg.months[1].map(p => [p.cat, p.amount]), [['Alimentation', 100], ['Loisirs', 60]]);
+  assert.deepEqual(seg.months[2], []);
+  for (let i = 0; i < 3; i++) assert.equal(seg.months[i].reduce((s, p) => s + p.amount, 0), flows[i].expense);   // rien ne se perd
+  assert.equal(seg.legend[3].color, '#90a4ae');
+  const peu = A.expenseSegments(flows, 12);
+  assert.ok(!peu.legend.some(l => l.cat === 'Autres catégories'));                          // peu de catégories : toutes gardent leur morceau
+  assert.deepEqual(A.expenseSegments([], 6), { legend: [], months: [] });
+});
+
+test('statistiques : la bulle d’un morceau donne la catégorie, le mois, le montant et la part des dépenses', () => {
+  const A = load({ accounts: [], operations: [] });
+  const flow = { year: 2026, month: 10, income: 500, expense: 200 };
+  const tip = A.flowSegmentTip(flow, { cat: 'Alimentation', amount: 150 });
+  assert.equal(tip.value, 150);
+  assert.match(tip.title, /^Alimentation · novembre 2026$/i);
+  assert.deepEqual(tip.lines, ['75 % des dépenses du mois']);
+  const autres = A.flowSegmentTip(flow, { cat: 'Autres catégories', amount: 50, others: [['Transport', 30], ['Sante', 20]] });
+  assert.equal(autres.lines.length, 3);
+  assert.match(autres.lines[1], /^Transport : 30 F$/);
+  assert.deepEqual(A.flowSegmentTip(flow, 'in'), { title: A.flowSegmentTip(flow, 'in').title, value: 500, lines: [] });
+  assert.match(A.flowSegmentTip(flow, 'in').title, /^Revenus · novembre 2026$/i);
+  assert.ok(htmlPage.includes('id="stats-accounts"') && !htmlPage.includes('id="stats-account"') && htmlPage.includes('id="flow-legend"'));
 });
