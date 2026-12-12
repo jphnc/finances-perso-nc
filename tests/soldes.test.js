@@ -15,7 +15,7 @@ function extract(name) {
 const NAMES = ['parseAmount', 'localDateStr', 'getEarliestScheduledMonth', 'scheduledOpsInMonth', 'calcBalanceAtDate',
   'calcBalanceEndOfMonth', 'getMonthOps', 'calcBalanceAsOf', 'dropOps', 'mergeAppData', 'stableText', 'recordText', 'isEmptyValue', 'settingKeys',
   'getAccountKind', 'groupAccountsByKind', 'isAccountIncluded', 'getUpcomingOps', 'upcomingNetForTotal',
-  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders',
+  'getBillingCycleStart', 'billingDebitDate', 'cardDebitDate', 'parseBankText', 'inferCardRule', 'applyCardRule', 'matchBankOps', 'bankCategory', 'setBankDebit', 'applyBankImport', 'undoBankImport', 'pendingDebit', 'pendingDebitHtml', 'chosenDebitDate', 'autoDebitDate', 'balanceDate', 'cardPeriod', 'getBillingPeriodOps', 'calcBillingBalance', 'getEncoursOps', 'getCardsEncours', 'limitColor', 'encoursLeftHtml', 'nextResetDate', 'firstSettlementReset', 'settlementResets', 'settleLegId', 'reconcileCards', 'nextSettlement', 'settlementActivationPlan', 'settlementPlaceholders', 'settleDelay', 'delayText',
   'calcBalanceSeries', 'getAccountNames', 'isTransferOp', 'getScopeNames', 'checkedAccounts', 'scopeFromChecked', 'accountChecksHtml', 'pickedAccounts', 'projScope', 'projSaved', 'calcScopeBalanceEndOfMonth', 'calcFlowSummary', 'calcMonthlyFlows',
   'opFlowInScope', 'calcProjectedFlow', 'calcRecentAverageFlows', 'getProjectedOps', 'calcProjectionSeries', 'summarizeProjection',
   'calcChangePct', 'averageCompleteMonths', 'changeChip',
@@ -2088,11 +2088,11 @@ const carteReglement = () => ({
     op({ id: 'r1', account: 'carte', date: '2026-12-05', type: 'credit', amount: 6000, label: 'remboursement' }),
   ],
 });
-const reglement = (today = '2026-12-12', extra) => {
+const reglement = (today = '2026-12-12', extra, delay = 0) => {
   const data = carteReglement();
   if (extra) extra(data);
   const A = loadAt(data, today + 'T10:00:00'), card = A.getData().accounts[1];
-  card.autoSettle = { account: 'courant', key: 'k1', from: A.firstSettlementReset(card, today) };
+  card.autoSettle = { account: 'courant', key: 'k1', from: A.firstSettlementReset(card, today, delay), ...(delay ? { delay } : {}) };
   return A;
 };
 const legsOf = A => A.getData().operations.filter(o => o.auto).sort((a, b) => a.id.localeCompare(b.id));
@@ -2199,4 +2199,64 @@ test('règlement automatique : deux appareils qui ajoutent des achats se retrouv
   assert.deepEqual(legsOf(final).map(o => o.amount), [344000, 344000]);                   // 314 000 + 10 000 + 20 000
   assert.equal(final.reconcileCards('2026-12-15'), false);
   assert.equal(legsOf(final).length, 2);                                                 // jamais de doublon : mêmes identifiants des deux côtés
+});
+
+test('règlement automatique avec délai : le virement passe quelques jours après l’arrêté, sur le total de la période d’avant l’arrêté', () => {
+  const A = reglement('2026-12-12', undefined, 2), card = A.getData().accounts[1];
+  assert.equal(card.autoSettle.from, '2026-12-24');
+  assert.equal(A.reconcileCards('2026-12-12'), true);
+  const [c, d] = legsOf(A);
+  assert.deepEqual([d.id, d.date, d.amount, d.auto.reset, d.auto.date], ['rc-k1-20261224-d', '2026-12-26', 314000, '2026-12-24', '2026-12-26']);
+  assert.deepEqual([c.id, c.date, c.account, c.amount], ['rc-k1-20261224-c', '2026-12-26', 'carte', 314000]);
+  assert.equal(A.calcBalanceAsOf('courant', '2026-12-25'), 500000);                    // rien avant la date choisie
+  assert.equal(A.calcBalanceAsOf('courant', '2026-12-26'), 500000 - 314000);
+  assert.equal(A.nextSettlement(card, '2026-12-12').date, '2026-12-26');
+  A.getData().operations.push(op({ id: 'z1', account: 'carte', date: '2026-12-25', type: 'debit', amount: 7000, label: 'après l’arrêté' }));
+  A.reconcileCards('2026-12-25');
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20261224-d')).amount, 314000);        // un achat du 25 est de la période suivante
+  assert.equal(legsOf(A).find(o => o.id.endsWith('20270124-d')).date, '2027-01-26');
+  assert.equal(A.reconcileCards('2026-12-25'), false);
+});
+
+test('règlement automatique avec délai : changer le délai déplace les virements non modifiés, pas ceux corrigés à la main', () => {
+  const A = reglement('2026-12-12', undefined, 2), card = A.getData().accounts[1];
+  A.reconcileCards('2026-12-12');
+  A.getData().operations.push(op({ id: 'z1', account: 'carte', date: '2026-12-26', type: 'debit', amount: 7000, label: 'période suivante' }));
+  A.reconcileCards('2026-12-12');
+  card.autoSettle.delay = 5;
+  assert.equal(A.reconcileCards('2026-12-12'), true);
+  assert.deepEqual(legsOf(A).map(o => [o.id.slice(-10), o.date, o.auto.date]), [
+    ['20261224-c', '2026-12-29', '2026-12-29'], ['20261224-d', '2026-12-29', '2026-12-29'],
+    ['20270124-c', '2027-01-29', '2027-01-29'], ['20270124-d', '2027-01-29', '2027-01-29']]);
+  assert.equal(A.reconcileCards('2026-12-12'), false);
+  legsOf(A).filter(o => o.id.includes('20261224')).forEach(o => { o.date = '2026-12-31'; });   // date corrigée à la main
+  card.autoSettle.delay = 1;
+  A.reconcileCards('2026-12-12');
+  assert.deepEqual(legsOf(A).filter(o => o.id.includes('20261224')).map(o => o.date), ['2026-12-31', '2026-12-31']);
+  assert.deepEqual(legsOf(A).filter(o => o.id.includes('20270124')).map(o => o.date), ['2027-01-25', '2027-01-25']);
+});
+
+test('règlement automatique avec délai : premier règlement à l’activation, délai invalide, texte', () => {
+  const card = reglement().getData().accounts[1];
+  const A = reglement();
+  assert.equal(A.firstSettlementReset(card, '2026-12-24', 0), '2026-12-24');
+  assert.equal(A.firstSettlementReset(card, '2026-12-25', 0), '2027-01-24');            // sans délai : le règlement du 24 est passé
+  assert.equal(A.firstSettlementReset(card, '2026-12-25', 2), '2026-12-24');            // avec 2 jours : il a lieu le 26, pas encore passé
+  assert.equal(A.firstSettlementReset(card, '2026-12-26', 2), '2026-12-24');
+  assert.equal(A.firstSettlementReset(card, '2026-12-27', 2), '2027-01-24');
+  assert.equal(A.settlementActivationPlan(card, 'courant', '2026-12-12', 2).firstDate, '2026-12-26');
+  assert.deepEqual([undefined, null, -1, 29, 1.5, '2', 0, 2, 28].map(n => A.settleDelay({ delay: n })), [0, 0, 0, 0, 0, 0, 0, 2, 28]);
+  assert.equal(A.settleDelay(undefined), 0);
+  assert.deepEqual([0, 1, 2].map(A.delayText), ['le jour même de l’arrêté', '1 jour après l’arrêté', '2 jours après l’arrêté']);
+});
+
+test('règlement automatique avec délai : le virement qui passe le mois suivant remplace l’estimation de ce mois-là', () => {
+  const prog = op({ id: 'prog', opType: 'Programmee', account: 'courant', date: '2026-07-27', nextPayment: '2026-07-27', type: 'debit', amount: 95000, label: '[carte]', virementDest: 'carte', detail: 'mensuelle', exceptions: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'] });
+  const A = reglement('2026-12-12', d => { d.accounts[1].billingCycleDay = 28; d.operations.push(prog); }, 5);
+  assert.equal(A.getData().accounts[1].autoSettle.from, '2026-12-28');
+  A.reconcileCards('2026-12-12');
+  const [, d] = legsOf(A);
+  assert.deepEqual([d.date, d.amount], ['2027-01-02', 214000]);                          // 28/12 + 5 jours = 2 janvier
+  const exceptions = A.getData().operations.find(o => o.id === 'prog').exceptions;
+  assert.ok(exceptions.includes('2027-01') && !exceptions.includes('2026-12'));
 });

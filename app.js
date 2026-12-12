@@ -1336,16 +1336,27 @@ function cardDetailsHtml(name) {
   </div>`;
 }
 // ── RÈGLEMENT AUTOMATIQUE DE LA CARTE ────────────────────────────────────────
-// Réglage d'une carte à débit différé : acc.autoSettle = { account, key, from }. Au jour d'arrêté de chaque période (à partir de
-// « from »), le total de la période (achats moins remboursements) passe du compte choisi vers la carte : un virement que
-// l'application tient à jour tant que la banque n'a pas prélevé. Modifié ou supprimé à la main, il n'est plus touché.
+// Réglage d'une carte à débit différé : acc.autoSettle = { account, key, from, delay }. Pour chaque période (à partir du jour
+// d'arrêté « from »), le total (achats moins remboursements) passe du compte choisi vers la carte « delay » jours après le jour
+// d'arrêté : un virement que l'application tient à jour tant que la banque n'a pas prélevé. Modifié ou supprimé à la main, il
+// n'est plus touché.
 function nextResetDate(day, reset) {
   return localDateStr(new Date(+reset.slice(0, 4), +reset.slice(5, 7), day));
 }
-// Premier jour d'arrêté réglé automatiquement quand on active l'option : celui de la période en cours (ou celui du jour même)
-function firstSettlementReset(card, todayStr = today()) {
+// Nombre de jours entre le jour d'arrêté et le virement de règlement (0 si absent ou invalide)
+function settleDelay(auto) {
+  const n = auto && auto.delay;
+  return Number.isInteger(n) && n >= 0 && n <= 28 ? n : 0;
+}
+// « 2 jours après l'arrêté », « le jour même de l'arrêté »
+function delayText(delay) {
+  return delay ? delay + ' jour' + (delay > 1 ? 's' : '') + ' après l’arrêté' : 'le jour même de l’arrêté';
+}
+// Premier jour d'arrêté réglé automatiquement quand on active l'option : celui de la période en cours si son règlement
+// (jour d'arrêté + délai) n'est pas encore passé, sinon le suivant
+function firstSettlementReset(card, todayStr = today(), delay = 0) {
   const start = localDateStr(getBillingCycleStart(card.billingCycleDay, new Date(todayStr + 'T00:00:00')));
-  return start === todayStr ? start : nextResetDate(card.billingCycleDay, start);
+  return addDays(start, delay) >= todayStr ? start : nextResetDate(card.billingCycleDay, start);
 }
 // Jours d'arrêté concernés : depuis le premier réglé jusqu'à deux mois devant nous
 function settlementResets(card, todayStr = today()) {
@@ -1364,21 +1375,21 @@ function reconcileCards(todayStr = today()) {
     const auto = card.cardType === 'deferred' && card.billingCycleDay && card.autoSettle;
     if (!auto || !auto.key || !auto.account || !/^\d{4}-\d{2}-\d{2}$/.test(auto.from || '')) continue;
     if (!appData.accounts.some(a => a.name === auto.account)) continue;
-    const placeholders = settlementPlaceholders(card);
-    // l'estimation programmée du mois est remplacée par le règlement automatique qui existe
-    const replaceEstimates = reset => {
+    const placeholders = settlementPlaceholders(card), delay = settleDelay(auto);
+    // l'estimation programmée du mois du règlement est remplacée par le règlement automatique qui existe
+    const replaceEstimates = date => {
       for (const p of placeholders) {
-        if (!(p.exceptions || []).includes(reset.slice(0, 7))) { p.exceptions = [...(p.exceptions || []), reset.slice(0, 7)]; changed = true; }
+        if (!(p.exceptions || []).includes(date.slice(0, 7))) { p.exceptions = [...(p.exceptions || []), date.slice(0, 7)]; changed = true; }
       }
     };
     for (const reset of settlementResets(card, todayStr)) {
-      const end = addDays(reset, -1);
+      const end = addDays(reset, -1), date = addDays(reset, delay);
       const ids = { d: settleLegId(auto.key, reset, 'd'), c: settleLegId(auto.key, reset, 'c') };
       const legs = { d: appData.operations.find(o => o.id === ids.d), c: appData.operations.find(o => o.id === ids.c) };
-      if (legs.d || legs.c) replaceEstimates(reset);
+      if (legs.d || legs.c) replaceEstimates((legs.d || legs.c).date);
       if (todayStr > cardDebitDate(card, end)) continue;                                   // la banque a prélevé : le montant est figé
       if (appData.deletedIds && (appData.deletedIds[ids.d] || appData.deletedIds[ids.c])) continue;   // supprimé à la main
-      const touched = leg => !!leg && !(leg.auto && leg.auto.amount === leg.amount && leg.auto.date === leg.date && leg.date === reset
+      const touched = leg => !!leg && !(leg.auto && leg.auto.amount === leg.amount && leg.auto.date === leg.date
         && leg.account === (leg === legs.d ? auto.account : card.name));
       if (touched(legs.d) || touched(legs.c)) continue;                                    // modifié à la main
       const total = Math.max(0, calcBillingBalance(card.name, new Date(end + 'T00:00:00')) || 0);
@@ -1386,17 +1397,16 @@ function reconcileCards(todayStr = today()) {
       for (const side of ['d', 'c']) {
         if (!legs[side]) {
           const debit = side === 'd';
-          appData.operations.push({ id: ids[side], date: reset, amount: total, type: debit ? 'debit' : 'credit', account: debit ? auto.account : card.name,
+          appData.operations.push({ id: ids[side], date, amount: total, type: debit ? 'debit' : 'credit', account: debit ? auto.account : card.name,
             label: `[${debit ? card.name : auto.account}]`, category: 'Virement', opType: 'Virement', comment: 'Règlement automatique de la carte',
-            auto: { key: auto.key, reset, amount: total, date: reset } });
+            auto: { key: auto.key, reset, amount: total, date } });
           changed = true;
-        } else if (legs[side].amount !== total) {
-          legs[side].amount = total;
-          legs[side].auto.amount = total;
-          changed = true;
+        } else {
+          if (legs[side].amount !== total) { legs[side].amount = total; legs[side].auto.amount = total; changed = true; }
+          if (legs[side].date !== date) { legs[side].date = date; legs[side].auto.date = date; changed = true; }   // le délai a changé
         }
       }
-      replaceEstimates(reset);
+      replaceEstimates(date);
     }
   }
   return changed;
@@ -1425,17 +1435,17 @@ function settlementPlaceholders(card, accountName = card.autoSettle && card.auto
 }
 // Ce qu'il faut remplacer en activant l'option : virements saisis à la main à partir du premier arrêté ; les échéances
 // programmées vers la carte restent comme estimations, sauf les mois où un règlement automatique existe
-function settlementActivationPlan(card, accountName, todayStr = today()) {
-  const firstReset = firstSettlementReset(card, todayStr);
+function settlementActivationPlan(card, accountName, todayStr = today(), delay = 0) {
+  const firstReset = firstSettlementReset(card, todayStr, delay);
   const legs = appData.operations.filter(o => o.opType !== 'Programmee' && !o.auto && o.date >= firstReset
     && ((o.account === accountName && o.type === 'debit' && transferTarget(o) === card.name)
       || (o.account === card.name && o.type === 'credit' && transferTarget(o) === accountName)));
   const placeholders = settlementPlaceholders(card, accountName).filter(o => nextScheduledDate(o, firstReset));
-  return { firstReset, legs, placeholders };
+  return { firstReset, firstDate: addDays(firstReset, delay), legs, placeholders };
 }
-async function activateCardSettlement(card, accountName) {
-  const plan = settlementActivationPlan(card, accountName);
-  const lines = [`À partir du ${formatDate(plan.firstReset)}, au jour d’arrêté de « ${esc(card.name)} », le total de la période (achats moins remboursements) passera automatiquement de « ${esc(accountName)} » vers la carte. Il se met à jour à chaque achat saisi, jusqu’au prélèvement de la banque.`];
+async function activateCardSettlement(card, accountName, delay = 0) {
+  const plan = settlementActivationPlan(card, accountName, today(), delay);
+  const lines = [`Chaque mois, ${delayText(delay)} de « ${esc(card.name)} » (jour ${card.billingCycleDay}), le total de la période (achats moins remboursements) passera automatiquement de « ${esc(accountName)} » vers la carte. Premier règlement : le ${formatDate(plan.firstDate)}. Le montant se met à jour à chaque achat saisi, jusqu’au prélèvement de la banque.`];
   const manual = plan.legs.filter(o => o.type === 'debit');
   if (manual.length) lines.push(`Ces virements saisis à la main sont remplacés (ils seraient comptés deux fois) : ${manual.map(o => formatDate(o.date) + ' ' + fmt(o.amount)).join(', ')}.`);
   if (plan.placeholders.length) lines.push(`L’échéance programmée « ${esc(plan.placeholders[0].label)} » (${fmt(plan.placeholders[0].amount)}) reste comme estimation des mois lointains ; elle ne compte plus les mois où un règlement automatique existe.`);
@@ -1445,7 +1455,7 @@ async function activateCardSettlement(card, accountName) {
   const estimates = settlementPlaceholders(card, accountName).map(o => ({ id: o.id, exceptions: o.exceptions ? [...o.exceptions] : undefined }));
   dropOps(o => !plan.legs.includes(o));
   const key = uid();
-  card.autoSettle = { account: accountName, key, from: plan.firstReset };
+  card.autoSettle = { account: accountName, key, from: plan.firstReset, delay };
   reconcileCards();
   saveLocal();
   renderAll();
@@ -3136,6 +3146,7 @@ function showCardSettlement(acc) {
   const auto = acc && acc.autoSettle;
   g('cfg-card-auto').checked = !!auto;
   g('cfg-card-auto-account').value = auto ? auto.account : (best || others[0] || '');
+  g('cfg-card-auto-delay').value = auto ? settleDelay(auto) : 2;
   g('cfg-card-auto-wrap').classList.toggle('hidden', !g('cfg-card-auto').checked);
   const next = acc && nextSettlement(acc);
   g('cfg-card-auto-hint').textContent = next ? `Prochain règlement : le ${formatDate(next.date)}, ${fmt(next.amount)} à ce jour.`
@@ -3177,6 +3188,8 @@ document.getElementById('btn-save-card-cfg').addEventListener('click', async () 
   const acc = appData.accounts.find(a => a.name === name);
   if (!acc) return;
   const wantAuto = document.getElementById('cfg-card-auto').checked, target = document.getElementById('cfg-card-auto-account').value;
+  const rawDelay = parseInt(document.getElementById('cfg-card-auto-delay').value, 10);
+  const wantDelay = Number.isNaN(rawDelay) ? 2 : Math.min(28, Math.max(0, rawDelay));
   const debitDay = parseInt(document.getElementById('cfg-card-debit').value, 10) || 0;
   if (debitDay && debitDay !== cycle) {
     if (cycle !== acc.billingCycleDay || debitDay !== acc.billingDebitDay) applyCardRule(acc, { cut: cycle, debitDay }, today());
@@ -3191,7 +3204,13 @@ document.getElementById('btn-save-card-cfg').addEventListener('click', async () 
   toast('✅ Configuration carte enregistrée');
   // règlement automatique : activé, arrêté ou changé de compte
   if (acc.autoSettle && (!wantAuto || acc.autoSettle.account !== target)) await deactivateCardSettlement(acc, !wantAuto);
-  if (wantAuto && target && !acc.autoSettle) await activateCardSettlement(acc, target);
+  if (wantAuto && target && !acc.autoSettle) await activateCardSettlement(acc, target, wantDelay);
+  else if (wantAuto && acc.autoSettle && settleDelay(acc.autoSettle) !== wantDelay) {
+    acc.autoSettle.delay = wantDelay;                       // les virements non modifiés à la main suivent le nouveau délai
+    saveLocal();
+    renderAll();
+    toast('✅ Le règlement passera ' + delayText(wantDelay));
+  }
   showCardSettlement(acc);
   if (accessToken) uploadToDrive().catch(() => {});
 });
@@ -3735,7 +3754,7 @@ const HELP_TOPICS = {
       "Jour d'arrêté (remise à zéro) : le jour où la période se termine et où l'encours repart à zéro (ex. 24). La période affichée va de ce jour à aujourd'hui.",
       "Jour de prélèvement : si la banque prélève un autre jour que l'arrêté (ex. le 1er).",
       'Plafond : le montant maximum de paiements par carte sur 30 jours glissants. Il sert à calculer le « plafond restant ».',
-      'Règlement automatique : au jour d’arrêté, le total de la période passe tout seul du compte choisi vers la carte.',
+      'Règlement automatique : le total de la période passe tout seul du compte choisi vers la carte, le nombre de jours après l’arrêté que vous choisissez (2 par défaut, pour laisser entrer l’argent du début de mois).',
     ],
     example: '',
     tips: ["Après l'enregistrement, la carte apparaît avec son prélèvement et son encours dans l'onglet Comptes."],
@@ -3744,8 +3763,9 @@ const HELP_TOPICS = {
     const card = appData.accounts.find(a => a.cardType === 'deferred' && a.autoSettle), next = card && nextSettlement(card);
     return {
       title: '💳 Règlement automatique de la carte',
-      lead: 'Au jour d’arrêté de la carte, le total de ses achats passe tout seul du compte choisi vers la carte : plus de virement à saisir à la main.',
+      lead: 'Quelques jours après le jour d’arrêté de la carte, le total de ses achats passe tout seul du compte choisi vers la carte : plus de virement à saisir à la main.',
       how: [
+        'Vous choisissez le nombre de jours après l’arrêté : 2 par défaut, 0 pour le jour même de l’arrêté.',
         'Le montant est celui de la période : achats moins remboursements, du jour d’arrêté au jour d’arrêté suivant.',
         'Il se met à jour à chaque achat saisi (ou collé depuis la banque), jusqu’au prélèvement de la banque ; ensuite il ne bouge plus.',
         'Le virement apparaît dans les deux comptes, comme un virement ordinaire, avec la note « Règlement automatique de la carte ».',

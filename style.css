@@ -1185,6 +1185,7 @@ body.dark-mode .chart-tip b.neg { color: #c62828; }
 .sched-actions .act:disabled { opacity: 0.45; cursor: not-allowed; }
 .check-row { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); }
 .check-row input { flex: 0 0 auto; width: 20px; height: 20px; accent-color: var(--primary); }
+.cfg-auto-box { display: flex; flex-direction: column; gap: 12px; }
 
 /* ---- Fond de l'application (Paramètres › Général) : couleurs en clair puis en sombre ---- */
 [data-bg="defaut"] { --bg: #f0f2f8; --page-bg: #f0f2f8; }
